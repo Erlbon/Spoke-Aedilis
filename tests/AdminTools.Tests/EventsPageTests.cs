@@ -205,9 +205,11 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
 
         page.SearchBox.Text = "service";
         await page.SettledAsync();
-        await page.SaveAsync(Temp("second.evtx"));
+        string second = Temp("second.evtx");
+        await page.SaveAsync(second);
         Assert.Equal(Texts.Say(Phrase.SavedToEvtx, "second.evtx"), page.Status.Text);
         Directory.Delete(Path.GetDirectoryName(target)!, true);
+        Directory.Delete(Path.GetDirectoryName(second)!, true);
     });
 
     [Fact]
