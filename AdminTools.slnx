@@ -1,9 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/AdminTools.Engine/AdminTools.Engine.csproj" />
-    <Project Path="src/AdminTools.Pages/AdminTools.Pages.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/AdminTools.Tests/AdminTools.Tests.csproj" />
-  </Folder>
-</Solution>

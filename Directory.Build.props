@@ -1,6 +1,4 @@
 <Project>
-  <!-- The administration tools Spoke's own build settings. The Spoke's name is not chosen yet (question 4282), so the
-       projects carry the working name AdminTools until then. -->
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <LangVersion>latest</LangVersion>

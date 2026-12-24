@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Aedilis.Engine/Aedilis.Engine.csproj" />
+    <Project Path="src/Aedilis.Pages/Aedilis.Pages.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Aedilis.Tests/Aedilis.Tests.csproj" />
+  </Folder>
+</Solution>

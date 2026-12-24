@@ -38,7 +38,7 @@ against these three libraries.
 | Jost, the pages' text font | `Jost-Regular.ttf`, `Jost-SemiBold.ttf`, built into the program unchanged | Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type) |
 
 The font files are byte for byte the ones in Roda's source (compared by hash, 24 Dec 2026). The licence text is
-`src/AdminTools.Pages/Fonts/Jost-OFL.txt`; it is copied beside the program as `Jost-OFL.txt`.
+`src/Aedilis.Pages/Fonts/Jost-OFL.txt`; it is copied beside the program as `Jost-OFL.txt`.
 
 ## Copied from the owner's other projects
 
