@@ -38,6 +38,17 @@ public class ServicesPageTests
     });
 
     [Fact]
+    public Task Made_without_made_up_data_the_page_lists_this_PCs_own_services() => UiThread.Run(async () =>
+    {
+        var page = new ServicesPage();
+
+        await page.LoadAsync();
+
+        Assert.Contains(page.Shown, s => s.Name.Equals("RpcSs", StringComparison.OrdinalIgnoreCase) && s.State == ServiceState.Running);
+        Assert.False(page.Status.Waiting);
+    });
+
+    [Fact]
     public Task Searching_and_the_state_buttons_narrow_the_list_and_say_how_many_are_left() => UiThread.Run(async () =>
     {
         var page = new ServicesPage(false, Made);

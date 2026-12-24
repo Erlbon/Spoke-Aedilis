@@ -211,6 +211,21 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     });
 
     [Fact]
+    public Task Made_without_made_up_data_the_page_reads_this_PCs_own_System_log_and_lists_its_logs() => UiThread.Run(async () =>
+    {
+        Texts.Language = "en";
+        using var page = new EventsPage();
+
+        await page.LoadAsync();
+
+        Assert.NotEmpty(page.Shown);
+        Assert.Equal(Visibility.Collapsed, page.Notice.Visibility);
+        var logs = page.LogBox.Items.Cast<object>().Select(item => item.ToString()!).ToList();
+        Assert.Contains(logs, name => name.StartsWith("System ("));
+        Assert.Contains(logs, name => name.StartsWith("Security"));
+    });
+
+    [Fact]
     public Task A_saved_file_opens_as_a_log_of_its_own_at_the_top_of_the_list() => UiThread.Run(async () =>
     {
         Texts.Language = "en";

@@ -122,6 +122,15 @@ public class EventsTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     }
 
     [Fact]
+    public void The_catalogue_lists_the_System_log_with_its_event_count_and_the_Security_log_with_or_without_one()
+    {
+        var logs = EventCatalogue.ListWithEvents();
+
+        Assert.True(logs.Single(l => l.Name == "System").Count > 0);
+        Assert.Contains(logs, l => l.Name == "Security");   // no count without rights, as Windows would not say
+    }
+
+    [Fact]
     public void The_Security_log_says_it_needs_rights_when_the_tests_do_not_run_as_administrator()
     {
         if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return;   // with rights, Windows opens the log
