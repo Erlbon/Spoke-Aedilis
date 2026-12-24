@@ -1,13 +1,18 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Aedilis.Engine.Rights;
 using Aedilis.Engine.Services;
+using Aedilis.Pages.Look;
 
 namespace Aedilis.Pages;
 
-/// <summary>The Services page: every Windows service with what it needs, searched and filtered by state. It only reads.</summary>
+/// <summary>The Services page: every Windows service with what it needs, searched and filtered by state, and the changes for daily
+/// use: start, stop, restart and the startup type. Reading needs no rights. Each change is one script that Windows' own PowerShell runs
+/// after Windows' own question (<see cref="RightsScripts"/>); the page never runs anything with rights itself.</summary>
 public partial class ServicesPage : UserControl
 {
     private readonly Func<IReadOnlyList<ServiceEntry>> _read;
@@ -15,7 +20,7 @@ public partial class ServicesPage : UserControl
     private Dictionary<string, ServiceEntry> _byName = new(StringComparer.OrdinalIgnoreCase);
     private ServiceGraph _graph = new([]);
     private StateGroup _group = StateGroup.All;
-    private bool _loading;
+    private bool _loading, _busy;
 
     /// <param name="dark">Roda's Dark look; Metal Light when false.</param>
     /// <param name="read">Where the services come from: Windows' own list unless a test or a picture gives made-up ones.</param>
@@ -31,11 +36,23 @@ public partial class ServicesPage : UserControl
         RunningButton.Click += (_, _) => Pick(StateGroup.Running);
         StoppedButton.Click += (_, _) => Pick(StateGroup.Stopped);
         List.SelectionChanged += (_, _) => ShowDetails();
-        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading));
+        OpenToolButton.Click += (_, _) => OpenTool(WindowsTools.Services);
+        StartButton.Click += (_, _) => AskStart();
+        StopButton.Click += (_, _) => AskStop();
+        RestartButton.Click += (_, _) => AskRestart();
+        StartupButton.Click += (_, _) => AskStartupType();
+        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading && !_busy));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyPicked(), (_, e) => e.CanExecute = List.SelectedItem != null));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusSearch()));
         Pick(StateGroup.All);
     }
+
+    /// <summary>Runs a script with administrator rights and gives its exit code: Windows' own question and PowerShell, unless a test
+    /// gives made-up answers.</summary>
+    public Func<string, Task<int>> Elevate { get; set; } = Elevation.RunAsync;
+
+    /// <summary>Opens one of Windows' own tools.</summary>
+    public Action<string> OpenTool { get; set; } = WindowsTools.Open;
 
     public void FocusSearch()
     {
@@ -44,10 +61,10 @@ public partial class ServicesPage : UserControl
     }
 
     /// <summary>Reads the services (on another thread, with the wait line) and shows them. A service that was picked stays picked.</summary>
-    public async Task LoadAsync()
+    public async Task<bool> LoadAsync()
     {
         _loading = true;
-        CommandManager.InvalidateRequerySuggested();
+        UpdateActions();
         Status.Begin(Texts.Say(Phrase.ReadingServices));
         try
         {
@@ -56,15 +73,16 @@ public partial class ServicesPage : UserControl
         catch (Exception e)   // Windows' service list can be refused in more ways than are worth telling apart: say what it said, keep the old list
         {
             _loading = false;
-            CommandManager.InvalidateRequerySuggested();
+            UpdateActions();
             Status.End(Texts.Say(Phrase.CouldNotReadServices, e.Message));
-            return;
+            return false;
         }
         _byName = _all.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
         _graph = new ServiceGraph(_all);
         _loading = false;
-        CommandManager.InvalidateRequerySuggested();
+        UpdateActions();
         Show();
+        return true;
     }
 
     /// <summary>The services the list shows now, in order.</summary>
@@ -100,15 +118,19 @@ public partial class ServicesPage : UserControl
 
     private void ShowDetails()
     {
+        HideStrip();
+        UpdateActions();
         if (List.SelectedItem is not ServiceRow row)
         {
             PickHint.Visibility = Visibility.Visible;
             Details.Visibility = Visibility.Collapsed;
+            Actions.Visibility = Visibility.Collapsed;
             return;
         }
         var s = row.Entry;
         PickHint.Visibility = Visibility.Collapsed;
         Details.Visibility = Visibility.Visible;
+        Actions.Visibility = Visibility.Visible;
         DetailTitle.Text = s.DisplayName;
         DetailName.Text = s.Name;
         DetailDescription.Text = s.Description;
@@ -174,6 +196,187 @@ public partial class ServicesPage : UserControl
             e.Handled = true;
         }
     }
+
+    // ---- the changes: each asks Windows for rights once ----
+
+    private readonly record struct StripButton(string Label, bool NeedsRights, Func<Task>? Run, bool Enabled = true);
+
+    /// <summary>Turns on the buttons that fit the picked service's state. All are off while something is read or changed.</summary>
+    private void UpdateActions()
+    {
+        var s = Picked;
+        bool idle = s != null && !_loading && !_busy;
+        StartButton.IsEnabled = idle && s!.State == ServiceState.Stopped;
+        StopButton.IsEnabled = idle && s!.CanStop && s.State != ServiceState.Stopped;
+        RestartButton.IsEnabled = idle && s!.CanStop && s.State == ServiceState.Running;
+        StartupButton.IsEnabled = idle;
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void AskStart()
+    {
+        if (Picked is { } s) Changed = ChangeAsync(s, () => RightsScripts.Start(s.Name), Texts.Say(Phrase.ServiceStarted, s.DisplayName));
+    }
+
+    /// <summary>The change that was asked for last, for the tests to wait for.</summary>
+    internal Task Changed { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Stops the service. When running services need it, they are named first and the change waits for the answer: the
+    /// script stops exactly the ones shown, each before what it needs.</summary>
+    private void AskStop()
+    {
+        if (Picked is not { } s) return;
+        var names = StopChain(s);
+        string done = Texts.Say(Phrase.ServiceStopped, s.DisplayName);
+        if (names.Count == 1)
+            Changed = ChangeAsync(s, () => RightsScripts.Stop(names), done);
+        else
+            ShowStrip(Texts.Say(Phrase.StopOthersQuestion, s.DisplayName, names.Count - 1, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
+                new StripButton(Texts.Say(Phrase.StopAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Stop(names), done)),
+                new StripButton(Texts.Say(Phrase.Cancel), false, null));
+    }
+
+    private void AskRestart()
+    {
+        if (Picked is not { } s) return;
+        var names = StopChain(s);
+        string done = Texts.Say(Phrase.ServiceRestarted, s.DisplayName);
+        if (names.Count == 1)
+            Changed = ChangeAsync(s, () => RightsScripts.Restart(names), done);
+        else
+            ShowStrip(Texts.Say(Phrase.RestartOthersQuestion, s.DisplayName, names.Count - 1, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
+                new StripButton(Texts.Say(Phrase.RestartAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Restart(names), done)),
+                new StripButton(Texts.Say(Phrase.Cancel), false, null));
+    }
+
+    private void AskStartupType()
+    {
+        if (Picked is not { } s) return;
+        var kinds = new[] { StartKind.Automatic, StartKind.AutomaticDelayed, StartKind.Manual, StartKind.Disabled };
+        var buttons = kinds
+            .Select(k => new StripButton(StartText(k), true,
+                () => ChangeAsync(s, () => RightsScripts.SetStartup(s.Name, k), Texts.Say(Phrase.StartupSet, s.DisplayName, StartText(k))), k != s.Start))
+            .Append(new StripButton(Texts.Say(Phrase.Cancel), false, null));
+        ShowStrip(Texts.Say(Phrase.StartupQuestion, s.DisplayName, StartText(s.Start)), buttons.ToArray());
+    }
+
+    /// <summary>The running services that need this one, each before what it needs, then this one: what a stop has to stop.</summary>
+    private List<string> StopChain(ServiceEntry s) => _graph.ToStopFirst(s.Name).Select(d => d.Name).Append(s.Name).ToList();
+
+    /// <summary>Runs one change: Windows' question, then the script. Then it reads the services again and says how it went.</summary>
+    private async Task ChangeAsync(ServiceEntry service, Func<string> script, string done)
+    {
+        string name = service.DisplayName;
+        string text;
+        try
+        {
+            text = script();
+            RightsScripts.CommandLine(text);   // too long for one question to Windows: refused before anything is asked
+        }
+        catch (ArgumentException)   // a name that sc.exe's command line cannot carry
+        {
+            ShowStrip(Texts.Say(Phrase.NameNotPassedOn, name), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
+        catch (RightsTooBigException)
+        {
+            ShowStrip(Texts.Say(Phrase.TooManyServices, name), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
+        _busy = true;
+        UpdateActions();
+        Status.Begin(Texts.Say(Phrase.WaitingForWindows));
+        int code;
+        try
+        {
+            code = await Elevate(text);
+        }
+        finally
+        {
+            _busy = false;
+        }
+        var outcome = RightsOutcomes.Of(code);
+        if (outcome == RightsOutcome.Cancelled)
+        {
+            UpdateActions();
+            Status.End(Texts.Say(Phrase.AnsweredNo));
+            return;
+        }
+        bool read = await LoadAsync();   // the services as Windows has them now; the picked one stays picked
+        string tail = read ? "" : " " + Status.Text;
+        if (outcome == RightsOutcome.Done) Status.End(done + tail);
+        else if (outcome == RightsOutcome.AlreadyInState) Status.End(Texts.Say(Phrase.NothingToChange, name) + tail);
+        else Refuse(service, outcome, code);
+    }
+
+    /// <summary>Windows' refusal in plain words, with the way out where there is one.</summary>
+    private void Refuse(ServiceEntry s, RightsOutcome outcome, int code)
+    {
+        string name = s.DisplayName;
+        string text = outcome switch
+        {
+            RightsOutcome.AccessDenied => Texts.Say(Phrase.RefusedAccess, name),
+            RightsOutcome.OthersNeedIt => Texts.Say(Phrase.RefusedOthersNeedIt, name),
+            RightsOutcome.NoAnswer => Texts.Say(Phrase.RefusedNoAnswer, name),
+            RightsOutcome.Disabled => Texts.Say(Phrase.RefusedDisabled, name),
+            RightsOutcome.Gone => Texts.Say(Phrase.RefusedGone, name),
+            RightsOutcome.Busy => Texts.Say(Phrase.RefusedBusy, name),
+            RightsOutcome.DependencyFailed => Texts.Say(Phrase.RefusedDependency, name),
+            RightsOutcome.LogonFailed => Texts.Say(Phrase.RefusedLogon, name),
+            RightsOutcome.DependencyMissing => Texts.Say(Phrase.RefusedDependencyMissing, name),
+            RightsOutcome.TimedOut => Texts.Say(Phrase.RefusedTimedOut, name),
+            RightsOutcome.NoReason => Texts.Say(Phrase.RefusedNoReason),
+            _ => Texts.Say(Phrase.RefusedOther, name, RightsOutcomes.WindowsMessage(code)),
+        };
+        if (outcome != RightsOutcome.NoReason) text += " " + Texts.Say(Phrase.WindowsError, code);
+        var close = new StripButton(Texts.Say(Phrase.Close), false, null);
+        if (outcome == RightsOutcome.Disabled)
+            ShowStrip(text, new StripButton(Texts.Say(Phrase.SetManualAndStart), true,
+                () => ChangeAsync(s, () => RightsScripts.SetManualAndStart(s.Name), Texts.Say(Phrase.ServiceStarted, name))), close);
+        else
+            ShowStrip(text, close);
+    }
+
+    /// <summary>A question, a refusal or a result in words, with its buttons, above the change buttons.</summary>
+    private void ShowStrip(string text, params StripButton[] buttons)
+    {
+        ChangeText.Text = text;
+        AutomationProperties.SetName(ChangeText, text);
+        ChangeButtons.Children.Clear();
+        foreach (var b in buttons)
+        {
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(new TextBlock { Text = b.Label });
+            if (b.NeedsRights) content.Children.Add(new Shield());
+            var button = new Button
+            {
+                Style = (Style)FindResource("RodaButton"), Content = content, Padding = new Thickness(12, 3, 12, 3),
+                Margin = new Thickness(0, 0, 8, 4), IsEnabled = b.Enabled,
+            };
+            AutomationProperties.SetName(button, b.Label);
+            button.Click += async (_, _) =>
+            {
+                HideStrip();
+                List.Focus();
+                if (b.Run == null) return;
+                Changed = b.Run();
+                await Changed;
+            };
+            ChangeButtons.Children.Add(button);
+        }
+        ChangeBox.Visibility = Visibility.Visible;
+        ChangeButtons.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled)?.Focus();
+        UIElementAutomationPeer.FromElement(ChangeText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    private void HideStrip()
+    {
+        ChangeBox.Visibility = Visibility.Collapsed;
+        ChangeButtons.Children.Clear();
+    }
+
+    /// <summary>The buttons of the strip, for the tests.</summary>
+    internal IReadOnlyList<Button> StripButtons => ChangeButtons.Children.OfType<Button>().ToList();
 
     private static string StateText(ServiceState state) => Texts.Say(state switch
     {

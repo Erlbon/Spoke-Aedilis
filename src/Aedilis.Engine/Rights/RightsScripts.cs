@@ -1,0 +1,105 @@
+using System.Text;
+using Aedilis.Engine.Services;
+
+namespace Aedilis.Engine.Rights;
+
+/// <summary>The few lines of Windows PowerShell that run with administrator rights: one fixed script for each change the pages can
+/// make. Nothing else of this Spoke ever runs with rights (card 4284, answer A).
+///
+/// A script is constant text. Whatever varies (a service's name, a file's path, a query) is put in as base64 between single quotes, so
+/// it reaches the script as data and never as code, whatever characters it holds. The text holds no double quote and no backslash, so
+/// Windows' reading of a command line cannot change it either. Services are started and stopped through .NET's service class, not
+/// through PowerShell's commands, because those read a name as a pattern (a service named "*" would match all of them).
+/// A script ends with the Windows error number as its exit code (0 is done); the pages turn it into words (<see cref="RightsOutcomes"/>).</summary>
+public static class RightsScripts
+{
+    /// <summary>Longest command line Spoke-Aedilis hands to Windows. Windows' own limit for starting a program with rights was
+    /// not measured; a change that needs more is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
+    public const int MaxCommandLine = 2000;
+
+    private const string Head =
+        "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.ServiceProcess;" +
+        "$d={[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0]))};try{";
+
+    // the Windows error number out of whatever went wrong (15007: the log is not there; 1460: timed out); 1 means PowerShell gave none
+    private const string Tail =
+        "}catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};" +
+        "if($e -is [ComponentModel.Win32Exception]){$n=$e.NativeErrorCode}" +
+        "elseif($e -is [UnauthorizedAccessException]){$n=5}" +
+        "elseif($e -is [Diagnostics.Eventing.Reader.EventLogNotFoundException]){$n=15007}" +
+        "elseif($e -is [ServiceProcess.TimeoutException]){$n=1460}" +
+        "else{$n=1};if(-not $n){$n=1};exit $n};exit 0";
+
+    private const string ScTool = "& ([IO.Path]::Combine([Environment]::SystemDirectory,'sc.exe')) config $n 'start=' ";
+    private const string StopEach =
+        "foreach($n in $l){$c=[ServiceProcess.ServiceController]::new($n);if($c.Status -ne 'Stopped'){$c.Stop();$c.WaitForStatus('Stopped','0:0:30')}};";
+    private const string StartEach =
+        "foreach($n in $l){$c=[ServiceProcess.ServiceController]::new($n);$c.Start();$c.WaitForStatus('Running','0:0:30')}";
+
+    /// <summary>Starts one service and waits until it runs.</summary>
+    public static string Start(string name) =>
+        Head + "$c=[ServiceProcess.ServiceController]::new(" + Data(name) + ");$c.Start();$c.WaitForStatus('Running','0:0:30')" + Tail;
+
+    /// <summary>Stops the services in the order given and waits for each. The caller gives the running services that need the one
+    /// to stop first, each before what it needs, and that one last, exactly as the user was shown them.</summary>
+    public static string Stop(IReadOnlyList<string> names) => Head + List(names) + StopEach + Tail;
+
+    /// <summary>Stops the services as <see cref="Stop"/> does, then starts them again in the opposite order.</summary>
+    public static string Restart(IReadOnlyList<string> names) =>
+        Head + List(names) + StopEach + "[array]::Reverse($l);" + StartEach + Tail;
+
+    /// <summary>Sets a service's startup type with Windows' own sc.exe, which is the only tool that can set Automatic (delayed start).</summary>
+    /// <exception cref="ArgumentException">The name holds a double quote or a control character, which sc.exe's command line cannot carry.</exception>
+    public static string SetStartup(string name, StartKind kind)
+    {
+        RequireNameForSc(name);
+        string word = kind switch
+        {
+            StartKind.Automatic => "auto",
+            StartKind.AutomaticDelayed => "delayed-auto",
+            StartKind.Manual => "demand",
+            StartKind.Disabled => "disabled",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Only Automatic, Automatic (delayed), Manual and Disabled can be set."),
+        };
+        return Head + "$n=" + Data(name) + ";$o=" + ScTool + "'" + word + "';exit $LASTEXITCODE" + Tail;
+    }
+
+    /// <summary>Sets the startup type to Manual and starts the service: the way out of Windows' "disabled" refusal (error 1058).</summary>
+    /// <exception cref="ArgumentException">As for <see cref="SetStartup"/>.</exception>
+    public static string SetManualAndStart(string name)
+    {
+        RequireNameForSc(name);
+        return Head + "$n=" + Data(name) + ";$o=" + ScTool + "'demand';if($LASTEXITCODE -ne 0){exit $LASTEXITCODE};" +
+               "$c=[ServiceProcess.ServiceController]::new($n);$c.Start();$c.WaitForStatus('Running','0:0:30')" + Tail;
+    }
+
+    /// <summary>Copies the events of a log that match a query into a new .evtx file, which the Spoke then reads without rights.
+    /// Windows will not write over a file, so <paramref name="file"/> must not exist.</summary>
+    public static string CopyLog(string log, string query, string file) =>
+        Head + "[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog(" +
+        Data(log) + ",'LogName'," + Data(query) + "," + Data(file) + ")" + Tail;
+
+    /// <summary>The arguments for Windows PowerShell that run a script above.</summary>
+    /// <exception cref="RightsTooBigException">The command line would be longer than <see cref="MaxCommandLine"/>.</exception>
+    public static string CommandLine(string script)
+    {
+        string line = "-NoProfile -NonInteractive -WindowStyle Hidden -Command " + script;
+        return line.Length <= MaxCommandLine ? line : throw new RightsTooBigException(line.Length);
+    }
+
+    private static string List(IReadOnlyList<string> names) =>
+        "$l=@(@(" + string.Join(",", names.Select(n => "'" + Base64(n) + "'")) + ")|ForEach-Object{& $d $_});";
+
+    private static string Data(string value) => "(& $d '" + Base64(value) + "')";
+
+    private static string Base64(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
+    private static void RequireNameForSc(string name)
+    {
+        if (name.Length == 0 || name.Any(c => c == '"' || char.IsControl(c)))
+            throw new ArgumentException("The service's name holds a character that sc.exe's command line cannot carry.", nameof(name));
+    }
+}
+
+/// <summary>A change needs a longer command line than this Spoke hands to Windows (many services need the one to stop).</summary>
+public sealed class RightsTooBigException(int length) : Exception($"The command line would be {length} characters long.");

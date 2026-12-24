@@ -1,4 +1,11 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
 using System.Windows.Input;
+using Aedilis.Engine.Rights;
 using Aedilis.Engine.Services;
 using Aedilis.Pages;
 
@@ -159,6 +166,308 @@ public class ServicesPageTests
             text);
     });
 
+    /// <summary>Windows' question and PowerShell, made up: records every script it is given and answers with the exit codes given, the last one again and again.</summary>
+    private sealed class MadeUpWindows(params int[] answers)
+    {
+        private int _next;
+
+        public List<string> Scripts { get; } = [];
+
+        public Task<int> Ask(string script)
+        {
+            Scripts.Add(script);
+            return Task.FromResult(answers[Math.Min(_next++, answers.Length - 1)]);
+        }
+    }
+
+    /// <summary>The service names a stop or restart script was given, in order, as the script holds them (base64 between quotes).</summary>
+    private static string[] NamesIn(string script)
+    {
+        string list = Regex.Match(script, @"\$l=@\(@\((?<l>[^)]*)\)").Groups["l"].Value;
+        return Regex.Matches(list, "'([^']*)'").Select(m => Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value))).ToArray();
+    }
+
+    private static string[] Names(IEnumerable<Button> buttons) => buttons.Select(b => AutomationProperties.GetName(b)).ToArray();
+
+    // a collection expression on the expected side is ambiguous for Assert.Equal on this compiler; this takes it
+    private static void Same<T>(IEnumerable<T> expected, IEnumerable<T> actual) => Assert.Equal(expected, actual);
+
+    [Fact]
+    public Task The_change_buttons_fit_the_state_of_the_picked_service() => UiThread.Run(async () =>
+    {
+        // Printer Extensions is running but Windows would not let it be stopped
+        var page = new ServicesPage(false, () => Made().Select(s => s.Name == "PrintNotify" ? s with { CanStop = false } : s).ToList());
+        await page.LoadAsync();
+        bool[] Buttons() => [page.StartButton.IsEnabled, page.StopButton.IsEnabled, page.RestartButton.IsEnabled, page.StartupButton.IsEnabled];
+
+        Assert.Equal(Visibility.Collapsed, page.Actions.Visibility);
+        Same([false, false, false, false], Buttons());
+
+        Pick(page, "BITS");
+        Assert.Equal(Visibility.Visible, page.Actions.Visibility);
+        Same([true, false, false, true], Buttons());
+
+        Pick(page, "Spooler");
+        Same([false, true, true, true], Buttons());
+
+        Pick(page, "PrintNotify");
+        Same([false, false, false, true], Buttons());
+    });
+
+    [Fact]
+    public Task Stopping_a_service_that_running_services_need_names_them_first_and_nothing_runs_until_it_is_confirmed() => UiThread.Run(async () =>
+    {
+        var windows = new MadeUpWindows(0);
+        var page = new ServicesPage(false, Made) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "RpcSs");
+
+        PageActions.Click(page.StopButton);
+
+        Assert.Empty(windows.Scripts);
+        Assert.Contains("Print Spooler", page.ChangeText.Text);
+        Assert.Contains("Printer Extensions and Notifications", page.ChangeText.Text);
+        Assert.DoesNotContain("Fax", page.ChangeText.Text);   // stopped already: not touched
+        Same([Texts.Say(Phrase.StopAll, 3), Texts.Say(Phrase.Cancel)], Names(page.StripButtons));
+
+        PageActions.Click(page.StripButtons[1]);
+        await page.Changed;
+        Assert.Empty(windows.Scripts);
+        Assert.Equal(Visibility.Collapsed, page.ChangeBox.Visibility);
+
+        PageActions.Click(page.StopButton);
+        PageActions.Click(page.StripButtons[0]);
+        await page.Changed;
+
+        // each service before the one it needs, the picked one last
+        Same(["PrintNotify", "Spooler", "RpcSs"], NamesIn(Assert.Single(windows.Scripts)));
+        Assert.Equal(Texts.Say(Phrase.ServiceStopped, "Remote Procedure Call (RPC)"), page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_service_nothing_needs_is_stopped_at_once_and_the_page_waits_for_Windows_with_everything_else_off() => UiThread.Run(async () =>
+    {
+        var answer = new TaskCompletionSource<int>();
+        var asked = new List<string>();
+        var page = new ServicesPage(false, Made) { Elevate = script => { asked.Add(script); return answer.Task; } };
+        await page.LoadAsync();
+        Pick(page, "PrintNotify");
+
+        PageActions.Click(page.StopButton);
+
+        Same(["PrintNotify"], NamesIn(Assert.Single(asked)));
+        Assert.True(page.Status.Waiting);
+        Assert.Equal(Texts.Say(Phrase.WaitingForWindows), page.Status.Text);
+        Assert.False(page.StopButton.IsEnabled);
+        Assert.False(page.StartupButton.IsEnabled);
+        Assert.False(NavigationCommands.Refresh.CanExecute(null, page));
+
+        answer.SetResult(0);
+        await page.Changed;
+
+        Assert.False(page.Status.Waiting);
+        Assert.Equal(Texts.Say(Phrase.ServiceStopped, "Printer Extensions and Notifications"), page.Status.Text);
+        Assert.True(NavigationCommands.Refresh.CanExecute(null, page));
+    });
+
+    [Fact]
+    public Task Restart_stops_what_needs_the_service_and_starts_it_all_again_after_the_question() => UiThread.Run(async () =>
+    {
+        var windows = new MadeUpWindows(0);
+        var page = new ServicesPage(false, Made) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "Spooler");
+
+        PageActions.Click(page.RestartButton);
+        Assert.Empty(windows.Scripts);
+        Same([Texts.Say(Phrase.RestartAll, 2), Texts.Say(Phrase.Cancel)], Names(page.StripButtons));
+        PageActions.Click(page.StripButtons[0]);
+        await page.Changed;
+
+        Assert.Equal(RightsScripts.Restart(["PrintNotify", "Spooler"]), Assert.Single(windows.Scripts));
+        Assert.Equal(Texts.Say(Phrase.ServiceRestarted, "Print Spooler"), page.Status.Text);
+    });
+
+    [Fact]
+    public Task Start_runs_the_fixed_start_script_for_the_picked_service() => UiThread.Run(async () =>
+    {
+        var windows = new MadeUpWindows(0);
+        var page = new ServicesPage(false, Made) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "BITS");
+
+        PageActions.Click(page.StartButton);
+        await page.Changed;
+
+        Assert.Equal(RightsScripts.Start("BITS"), Assert.Single(windows.Scripts));
+        Assert.Equal(Texts.Say(Phrase.ServiceStarted, "Background Intelligent Transfer Service"), page.Status.Text);
+    });
+
+    [Fact]
+    public Task The_startup_type_is_one_question_with_the_other_three_kinds_as_buttons() => UiThread.Run(async () =>
+    {
+        var windows = new MadeUpWindows(0);
+        var page = new ServicesPage(false, Made) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "Spooler");
+
+        PageActions.Click(page.StartupButton);
+
+        Assert.Empty(windows.Scripts);
+        Same([Texts.Say(Phrase.StartAutomatic), Texts.Say(Phrase.StartAutomaticDelayed), Texts.Say(Phrase.StartManual),
+            Texts.Say(Phrase.StartDisabled), Texts.Say(Phrase.Cancel)], Names(page.StripButtons));
+        Same([true, true, false, true, true], page.StripButtons.Select(b => b.IsEnabled));   // it is Manual now
+
+        PageActions.Click(page.StripButtons[1]);
+        await page.Changed;
+
+        Assert.Equal(RightsScripts.SetStartup("Spooler", StartKind.AutomaticDelayed), Assert.Single(windows.Scripts));
+        Assert.Equal(Texts.Say(Phrase.StartupSet, "Print Spooler", Texts.Say(Phrase.StartAutomaticDelayed)), page.Status.Text);
+    });
+
+    [Theory]
+    [InlineData(5, Phrase.RefusedAccess)]
+    [InlineData(1051, Phrase.RefusedOthersNeedIt)]
+    [InlineData(1053, Phrase.RefusedNoAnswer)]
+    [InlineData(1060, Phrase.RefusedGone)]
+    [InlineData(1061, Phrase.RefusedBusy)]
+    [InlineData(1068, Phrase.RefusedDependency)]
+    [InlineData(1069, Phrase.RefusedLogon)]
+    [InlineData(1075, Phrase.RefusedDependencyMissing)]
+    [InlineData(1460, Phrase.RefusedTimedOut)]
+    public Task A_refusal_from_Windows_is_said_in_plain_words_with_its_number_and_the_list_is_read_again(int code, Phrase words) => UiThread.Run(async () =>
+    {
+        int reads = 0;
+        var page = new ServicesPage(false, () => { Interlocked.Increment(ref reads); return Made(); }) { Elevate = new MadeUpWindows(code).Ask };
+        await page.LoadAsync();
+        Pick(page, "Spooler");
+
+        PageActions.Click(page.StopButton);
+        PageActions.Click(page.StripButtons[0]);
+        await page.Changed;
+
+        Assert.Equal($"{Texts.Say(words, "Print Spooler")} {Texts.Say(Phrase.WindowsError, code)}", page.ChangeText.Text);
+        Same([Texts.Say(Phrase.Close)], Names(page.StripButtons));
+        Assert.Equal(2, reads);
+        Assert.Equal("Spooler", page.Picked?.Name);
+    });
+
+    [Fact]
+    public Task A_refusal_Windows_gives_no_word_for_shows_Windows_own_message() => UiThread.Run(async () =>
+    {
+        var page = new ServicesPage(false, Made) { Elevate = new MadeUpWindows(1722).Ask };   // 1722: the RPC server is unavailable
+        await page.LoadAsync();
+        Pick(page, "BITS");
+
+        PageActions.Click(page.StartButton);
+        await page.Changed;
+
+        Assert.Contains(RightsOutcomes.WindowsMessage(1722), page.ChangeText.Text);
+        Assert.Contains(Texts.Say(Phrase.WindowsError, 1722), page.ChangeText.Text);
+    });
+
+    [Theory]
+    [InlineData(1056)]
+    [InlineData(1062)]
+    public Task A_service_that_is_already_as_asked_is_said_so_and_is_not_an_error(int code) => UiThread.Run(async () =>
+    {
+        var page = new ServicesPage(false, Made) { Elevate = new MadeUpWindows(code).Ask };
+        await page.LoadAsync();
+        Pick(page, "BITS");
+
+        PageActions.Click(page.StartButton);
+        await page.Changed;
+
+        Assert.Equal(Texts.Say(Phrase.NothingToChange, "Background Intelligent Transfer Service"), page.Status.Text);
+        Assert.Equal(Visibility.Collapsed, page.ChangeBox.Visibility);
+    });
+
+    [Fact]
+    public Task Answering_No_to_Windows_question_changes_nothing_and_does_not_read_again() => UiThread.Run(async () =>
+    {
+        int reads = 0;
+        var page = new ServicesPage(false, () => { Interlocked.Increment(ref reads); return Made(); }) { Elevate = new MadeUpWindows(Elevation.Cancelled).Ask };
+        await page.LoadAsync();
+        Pick(page, "BITS");
+
+        PageActions.Click(page.StartButton);
+        await page.Changed;
+
+        Assert.Equal(Texts.Say(Phrase.AnsweredNo), page.Status.Text);
+        Assert.Equal(Visibility.Collapsed, page.ChangeBox.Visibility);
+        Assert.Equal(1, reads);
+        Assert.True(page.StartButton.IsEnabled);
+    });
+
+    [Fact]
+    public Task A_disabled_service_gets_the_way_out_as_a_button_that_asks_Windows_again() => UiThread.Run(async () =>
+    {
+        var windows = new MadeUpWindows(1058, 0);
+        var page = new ServicesPage(false, Made) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "BITS");
+
+        PageActions.Click(page.StartButton);
+        await page.Changed;
+
+        Same([Texts.Say(Phrase.SetManualAndStart), Texts.Say(Phrase.Close)], Names(page.StripButtons));
+        Assert.Single(windows.Scripts);
+
+        PageActions.Click(page.StripButtons[0]);
+        await page.Changed;
+
+        Assert.Equal(RightsScripts.SetManualAndStart("BITS"), windows.Scripts[1]);
+        Assert.Equal(Texts.Say(Phrase.ServiceStarted, "Background Intelligent Transfer Service"), page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_stop_that_needs_too_long_a_question_is_refused_before_Windows_is_asked() => UiThread.Run(async () =>
+    {
+        var all = new List<ServiceEntry> { Svc("Base", "Base service", ServiceState.Running) };
+        all.AddRange(Enumerable.Range(0, 80).Select(i => Svc($"A-dependent-service-with-a-long-name-{i:00}", $"Dependent {i:00}", ServiceState.Running, "", "Base")));
+        var windows = new MadeUpWindows(0);
+        var page = new ServicesPage(false, () => all) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "Base");
+
+        PageActions.Click(page.StopButton);
+        Assert.Equal(Texts.Say(Phrase.StopAll, 81), Names(page.StripButtons)[0]);
+        PageActions.Click(page.StripButtons[0]);
+        await page.Changed;
+
+        Assert.Empty(windows.Scripts);
+        Assert.Equal(Texts.Say(Phrase.TooManyServices, "Base service"), page.ChangeText.Text);
+        Assert.True(page.StopButton.IsEnabled);
+    });
+
+    [Fact]
+    public Task A_name_the_startup_tool_cannot_carry_is_never_passed_on() => UiThread.Run(async () =>
+    {
+        var windows = new MadeUpWindows(0);
+        var page = new ServicesPage(false, () => [Svc("odd\"name", "Odd one", ServiceState.Running)]) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "odd\"name");
+
+        PageActions.Click(page.StartupButton);
+        PageActions.Click(page.StripButtons[0]);
+        await page.Changed;
+
+        Assert.Empty(windows.Scripts);
+        Assert.Equal(Texts.Say(Phrase.NameNotPassedOn, "Odd one"), page.ChangeText.Text);
+    });
+
+    [Fact]
+    public Task The_button_for_Windows_own_Services_opens_it() => UiThread.Run(async () =>
+    {
+        string? opened = null;
+        var page = new ServicesPage(false, Made) { OpenTool = file => opened = file };
+        await page.LoadAsync();
+
+        PageActions.Click(page.OpenToolButton);
+
+        Assert.Equal("services.msc", opened);
+    });
+
     [Fact]
     public Task Every_button_box_and_list_has_a_name_for_a_screen_reader_in_both_languages() => UiThread.Run(async () =>
     {
@@ -168,6 +477,20 @@ public class ServicesPageTests
             var page = new ServicesPage(false, Made);
             await page.LoadAsync();
             Assert.Empty(PageActions.Unnamed(page));
+
+            Pick(page, "Spooler");
+            Assert.Empty(PageActions.Unnamed(page));
+            PageActions.Click(page.StartupButton);
+            Assert.NotEmpty(page.StripButtons);
+            Assert.Empty(PageActions.Unnamed(page));
+            Assert.Equal(page.ChangeText.Text, AutomationProperties.GetName(page.ChangeText));
         }
+    });
+
+    [Fact]
+    public Task The_shield_is_a_picture_only_that_a_screen_reader_does_not_see() => UiThread.Run(() =>
+    {
+        Assert.Null(UIElementAutomationPeer.CreatePeerForElement(new Aedilis.Pages.Look.Shield()));
+        return Task.CompletedTask;
     });
 }

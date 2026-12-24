@@ -6,8 +6,8 @@
              FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
              Background="{DynamicResource SettingsWindowBackground}"
              AutomationProperties.Name="{pages:Say Services}">
-    <!-- The Services page. It only reads: nothing here starts, stops or changes a service. List on the left, the picked service's
-         details on the right, the wait line at the foot. Colours, buttons and inputs are Roda's (Look/). -->
+    <!-- The Services page. List on the left, the picked service's details and the buttons that change it on the right, the wait line at
+         the foot. Reading needs no rights; every change asks Windows for them first. Colours, buttons and inputs are Roda's (Look/). -->
     <Grid Margin="14,10,14,8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -27,6 +27,7 @@
                         Command="NavigationCommands.Refresh" Padding="12,3" Margin="8,0,0,0" />
                 <Button x:Name="CopyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Copy}" ToolTip="{pages:Say CopyTip}"
                         Command="ApplicationCommands.Copy" Padding="12,3" Margin="8,0,0,0" />
+                <Button x:Name="OpenToolButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenWindowsServices}" Padding="12,3" Margin="8,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="{pages:Say Search}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -89,6 +90,10 @@
 
             <look:CutBorder Grid.Column="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <TextBlock x:Name="PickHint" Text="{pages:Say PickService}" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" />
                     <ScrollViewer x:Name="Details" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                         <StackPanel Margin="14,10,14,12">
@@ -125,6 +130,31 @@
                             <TextBlock x:Name="NeededByText" TextWrapping="Wrap" />
                         </StackPanel>
                     </ScrollViewer>
+
+                    <!-- The changes: each button asks Windows for administrator rights, once (the shield). A question, a refusal in plain
+                         words or a result stands in the strip above the buttons. -->
+                    <StackPanel x:Name="Actions" Grid.Row="1" Margin="14,0,14,10" Visibility="Collapsed">
+                        <StackPanel Style="{DynamicResource DoubleRule}" Margin="0,0,0,8"><Border /><Border Margin="0,1,0,0" /></StackPanel>
+                        <StackPanel x:Name="ChangeBox" Visibility="Collapsed" Margin="0,0,0,8">
+                            <TextBox x:Name="ChangeText" Style="{DynamicResource ReadOnlyText}" AutomationProperties.LiveSetting="Polite"
+                                     AutomationProperties.Name="{pages:Say ColMessage}" />
+                            <WrapPanel x:Name="ChangeButtons" Margin="0,8,0,0" />
+                        </StackPanel>
+                        <WrapPanel>
+                            <Button x:Name="StartButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say Start}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say Start}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="StopButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say Stop}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say Stop}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="RestartButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say Restart}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say Restart}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="StartupButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,0,4" AutomationProperties.Name="{pages:Say ColStartupType}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say ColStartupType}" /><look:Shield /></StackPanel>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
                 </Grid>
             </look:CutBorder>
         </Grid>

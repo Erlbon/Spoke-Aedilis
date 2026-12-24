@@ -1,0 +1,224 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+using Aedilis.Engine.Rights;
+using Aedilis.Engine.Services;
+
+namespace Aedilis.Tests;
+
+/// <summary>The elevated part: the fixed scripts that run with administrator rights, and the words for what became of them.
+/// Nothing here asks Windows for rights, shows a window or changes anything. The scripts that are really run (without rights, with no
+/// window) name a service or a log that cannot exist.</summary>
+public class RightsTests
+{
+    private const string Ghost = "Aedilis-test-ghost-";
+
+    // names that try to break out of a quote, a pattern, a command line or a line
+    private static readonly string[] Hostile =
+    [
+        "x'; Stop-Service * -Force; '", "*", "Win*", "[a-z]*", "?", "a\"b", "a`\"b", "$(Stop-Service *)", "$env:SystemRoot", "’; exit 0; ‘",
+        "a\r\nb", "a\tb", "a\\b", "ø æ å 日本 🛡", "  ", "%SystemRoot%", "a|b&c;d>e<f", "}catch{exit 0}try{",
+    ];
+
+    private const string Query = "*[System[TimeCreated[@SystemTime>='2026-12-17T21:00:00.000Z']]]";
+
+    // every builder that takes a name; the last four go through sc.exe, which cannot carry a double quote or a control character
+    private static readonly (Func<string, string> Build, bool ThroughSc)[] Builders =
+    [
+        (n => RightsScripts.Start(n), false),
+        (n => RightsScripts.Stop([n]), false),
+        (n => RightsScripts.Stop(["Other one", n, "Third"]), false),
+        (n => RightsScripts.Restart(["Other one", n]), false),
+        (n => RightsScripts.CopyLog(n, Query, Path.Combine(Path.GetTempPath(), "x y", n + ".evtx")), false),
+        (n => RightsScripts.SetStartup(n, StartKind.Automatic), true),
+        (n => RightsScripts.SetStartup(n, StartKind.AutomaticDelayed), true),
+        (n => RightsScripts.SetStartup(n, StartKind.Manual), true),
+        (n => RightsScripts.SetStartup(n, StartKind.Disabled), true),
+        (n => RightsScripts.SetManualAndStart(n), true),
+    ];
+
+    private static bool ScCanCarry(string name) => name.Length > 0 && !name.Any(c => c == '"' || char.IsControl(c));
+
+    private static IEnumerable<string> ScriptsFor(string name) =>
+        Builders.Where(b => !b.ThroughSc || ScCanCarry(name)).Select(b => b.Build(name));
+
+    // the script with every piece of data cut out: what is left is the fixed text
+    private static string Skeleton(string script) => Regex.Replace(script, @"\(& \$d '[A-Za-z0-9+/=]*'\)|@\(@\([^)]*\)", "DATA");
+
+    // every piece of data in a script, decoded
+    private static List<string> DataIn(string script)
+    {
+        string text = Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(script));
+        var found = new List<string>();
+        foreach (Match one in Regex.Matches(text, @"\(& \$d '([A-Za-z0-9+/=]*)'\)"))
+            found.Add(Decode(one.Groups[1].Value));
+        foreach (Match list in Regex.Matches(text, @"@\(@\(([^)]*)\)"))
+            found.AddRange(list.Groups[1].Value.Split(',').Select(item => Decode(item.Trim('\''))));
+        return found;
+    }
+
+    private static string Decode(string base64) => Encoding.UTF8.GetString(Convert.FromBase64String(base64));
+
+    [Fact]
+    public void A_hostile_name_changes_the_data_and_never_the_script()
+    {
+        foreach (string name in Hostile.Where(ScCanCarry))
+        {
+            var hostile = ScriptsFor(name).ToList();
+            var plain = ScriptsFor("Spooler").ToList();
+            Assert.Equal(Builders.Length, hostile.Count);
+            foreach (var (h, p) in hostile.Zip(plain))
+                Assert.Equal(Skeleton(p), Skeleton(h));
+        }
+    }
+
+    [Fact]
+    public void The_name_comes_out_of_the_data_exactly_as_it_went_in()
+    {
+        foreach (string name in Hostile)
+        {
+            foreach (string script in ScriptsFor(name))
+                Assert.Contains(name, DataIn(script));
+            Assert.Equal([name, "b"], DataIn(RightsScripts.Stop([name, "b"])));
+        }
+    }
+
+    [Fact]
+    public void A_script_holds_nothing_that_the_command_line_could_change()
+    {
+        foreach (string name in Hostile.Append("Spooler"))
+        {
+            foreach (string script in ScriptsFor(name))
+            {
+                string line = RightsScripts.CommandLine(script);
+                Assert.DoesNotContain('"', line);
+                Assert.DoesNotContain('\\', line);
+                Assert.DoesNotContain('\n', line);
+                Assert.DoesNotContain('\r', line);
+                Assert.DoesNotContain('\t', line);
+                Assert.DoesNotContain("  ", line);
+            }
+        }
+    }
+
+    [Fact]
+    public void A_chain_that_is_too_long_for_one_question_is_refused_not_cut()
+    {
+        string[] many = Enumerable.Range(0, 60).Select(i => "A service with a long name number " + i).ToArray();
+        Assert.Throws<RightsTooBigException>(() => RightsScripts.CommandLine(RightsScripts.Stop(many)));
+        string[] usual = Enumerable.Range(0, 8).Select(i => "Service name number " + i).ToArray();
+        Assert.True(RightsScripts.CommandLine(RightsScripts.Restart(usual)).Length <= RightsScripts.MaxCommandLine);
+    }
+
+    [Fact]
+    public void A_name_sc_exe_cannot_carry_is_refused_before_any_script_is_made()
+    {
+        Assert.Throws<ArgumentException>(() => RightsScripts.SetStartup("a\"b binPath= \"evil.exe", StartKind.Manual));
+        Assert.Throws<ArgumentException>(() => RightsScripts.SetManualAndStart("a\nb"));
+        Assert.Throws<ArgumentException>(() => RightsScripts.SetStartup("", StartKind.Manual));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RightsScripts.SetStartup("Spooler", StartKind.Boot));
+        // names that Windows really has: spaces, brackets, dollar signs, other alphabets
+        foreach (string fine in new[] { "Net Driver HPZ12", "Intel(R) Service", "SQLAgent$SQLEXPRESS", "Tjeneste ÆØÅ" })
+            Assert.Contains(fine, DataIn(RightsScripts.SetStartup(fine, StartKind.Disabled)));
+    }
+
+    [Fact]
+    public void Every_script_is_valid_PowerShell()
+    {
+        var scripts = Hostile.Where(ScCanCarry).Take(2).Append("Spooler").SelectMany(ScriptsFor).ToList();
+        Assert.Equal(0, ParseErrors(scripts));
+    }
+
+    [Fact]
+    public void A_service_that_does_not_exist_gives_the_number_Windows_gives_for_it()
+    {
+        string ghost = Ghost + Guid.NewGuid().ToString("N");
+        Assert.Equal(1060, RunPlain(RightsScripts.Start(ghost)));
+        Assert.Equal(1060, RunPlain(RightsScripts.Stop([Ghost + "1", ghost])));
+        Assert.Equal(1060, RunPlain(RightsScripts.Restart([ghost])));
+        Assert.Equal(1060, RunPlain(RightsScripts.SetStartup(ghost, StartKind.AutomaticDelayed)));
+        Assert.Equal(1060, RunPlain(RightsScripts.SetManualAndStart(ghost)));
+    }
+
+    [Fact]
+    public void A_name_made_of_wildcards_and_quotes_is_one_name_and_matches_nothing()
+    {
+        // it would match no service even as a pattern; with every kind of quote in it, it is still one service that is not there
+        string odd = Ghost + "*?[x]'’`$(exit 0);";
+        Assert.Equal(1060, RunPlain(RightsScripts.Stop([odd])));
+        Assert.Equal(1060, RunPlain(RightsScripts.Start(odd)));
+    }
+
+    [Fact]
+    public void A_log_that_does_not_exist_gives_Windows_number_for_it_and_writes_no_file()
+    {
+        string file = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N") + ".evtx");
+        try
+        {
+            Assert.Equal(15007, RunPlain(RightsScripts.CopyLog(Ghost + "log", "*", file)));
+            Assert.False(File.Exists(file));
+        }
+        finally
+        {
+            if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, RightsOutcome.Done)]
+    [InlineData(1223, RightsOutcome.Cancelled)]
+    [InlineData(5, RightsOutcome.AccessDenied)]
+    [InlineData(1051, RightsOutcome.OthersNeedIt)]
+    [InlineData(1053, RightsOutcome.NoAnswer)]
+    [InlineData(1056, RightsOutcome.AlreadyInState)]
+    [InlineData(1062, RightsOutcome.AlreadyInState)]
+    [InlineData(1058, RightsOutcome.Disabled)]
+    [InlineData(1060, RightsOutcome.Gone)]
+    [InlineData(1061, RightsOutcome.Busy)]
+    [InlineData(1068, RightsOutcome.DependencyFailed)]
+    [InlineData(1069, RightsOutcome.LogonFailed)]
+    [InlineData(1075, RightsOutcome.DependencyMissing)]
+    [InlineData(1460, RightsOutcome.TimedOut)]
+    [InlineData(1, RightsOutcome.NoReason)]
+    [InlineData(15007, RightsOutcome.Other)]
+    [InlineData(1072, RightsOutcome.Other)]
+    public void An_exit_code_becomes_the_kind_of_outcome_the_pages_have_words_for(int code, RightsOutcome expected)
+    {
+        Assert.Equal(expected, RightsOutcomes.Of(code));
+        if (expected == RightsOutcome.Other) Assert.False(string.IsNullOrWhiteSpace(RightsOutcomes.WindowsMessage(code)));
+    }
+
+    // Runs a script as the current user, with no rights and no window. Only scripts that name a ghost are ever run.
+    private static int RunPlain(string script)
+    {
+        Assert.Contains(Ghost, string.Join(' ', DataIn(script)));
+        var info = new ProcessStartInfo(Elevation.PowerShell, RightsScripts.CommandLine(script))
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        using var process = Process.Start(info)!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
+    // PowerShell's own parser reads the scripts and counts their syntax errors; nothing is run
+    private static int ParseErrors(IEnumerable<string> scripts)
+    {
+        string list = string.Join(",", scripts.Select(s => "'" + Convert.ToBase64String(Encoding.UTF8.GetBytes(s)) + "'"));
+        string probe = "$total=0;foreach($b in @(" + list + ")){$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b));$k=$null;$e=$null;" +
+                       "[void][Management.Automation.Language.Parser]::ParseInput($t,[ref]$k,[ref]$e);$total+=$e.Count};exit $total";
+        var info = new ProcessStartInfo(Elevation.PowerShell, "-NoProfile -NonInteractive -Command -")
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        using var process = Process.Start(info)!;
+        process.StandardInput.WriteLine(probe);
+        process.StandardInput.Close();
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+}
