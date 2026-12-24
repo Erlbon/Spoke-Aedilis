@@ -1,0 +1,71 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Xml.Linq;
+using Microsoft.Win32;
+
+namespace Aedilis.Engine.Tasks;
+
+public static class TaskReader
+{
+    private const int IncludeHidden = 1;   // TASK_ENUM_HIDDEN
+    private const int HighestRights = 1;   // TASK_RUNLEVEL_HIGHEST
+
+    /// <summary>Every scheduled task that Windows shows this user, hidden ones too, from Task Scheduler's own COM interface. Reading needs
+    /// no administrator rights, but Windows leaves out the tasks that only an administrator may see.</summary>
+    public static IReadOnlyList<TaskEntry> Read()
+    {
+        dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", throwOnError: true)!)!;
+        scheduler.Connect();
+        var tasks = new List<TaskEntry>();
+        ReadFolder(scheduler.GetFolder(@"\"), tasks);
+        return tasks;
+    }
+
+    private static void ReadFolder(dynamic folder, List<TaskEntry> tasks)
+    {
+        foreach (dynamic task in folder.GetTasks(IncludeHidden))
+        {
+            try
+            {
+                tasks.Add(ReadTask(task));
+            }
+            catch (Exception e) when (e is COMException or IOException or UnauthorizedAccessException)
+            {
+                // the task was deleted or closed off after Windows listed it
+            }
+        }
+        foreach (dynamic child in folder.GetFolders(0)) ReadFolder(child, tasks);
+    }
+
+    private static TaskEntry ReadTask(dynamic task)
+    {
+        string xml = task.Xml;
+        var document = XDocument.Parse(xml);
+        dynamic definition = task.Definition;
+        dynamic about = definition.RegistrationInfo;   // unlike the XML, it gives the texts that a task keeps in a .dll
+        dynamic principal = definition.Principal;
+        string account = (string?)principal.UserId ?? "";
+        return new TaskEntry(
+            (string)task.Path,
+            (TaskRunState)(int)task.State,
+            RealDate((DateTime)task.LastRunTime),
+            (int)task.LastTaskResult,
+            RealDate((DateTime)task.NextRunTime),
+            (string?)about.Description ?? "",
+            (string?)about.Author ?? "",
+            account.Length > 0 ? account : (string?)principal.GroupId ?? "",
+            (int)principal.RunLevel == HighestRights,
+            TaskDefinition.Triggers(document),
+            TaskDefinition.Actions(document, ClassName),
+            xml);
+    }
+
+    /// <summary>Task Scheduler gives a day in 1899 or 1999 for "never".</summary>
+    internal static DateTime? RealDate(DateTime date) => date.Year < 2000 ? null : date;
+
+    private static string ClassName(string id)
+    {
+        using var key = Registry.ClassesRoot.OpenSubKey(@"CLSID\" + id);
+        return key?.GetValue(null) is string { Length: > 0 } name ? $"{name} {id}" : id;
+    }
+}

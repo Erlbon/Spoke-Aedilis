@@ -20,7 +20,7 @@ namespace Aedilis.Pages;
 /// <summary>The Events page: a log of this PC, or a saved .evtx file, newest first, a page at a time, narrowed by level, time and
 /// words. It can save what it shows. It never clears or changes a log. A log that Windows keeps from a plain user (Security) is read
 /// from a copy of its last 7 days that Windows' own PowerShell makes after one question (<see cref="RightsScripts.CopyLog"/>).</summary>
-public partial class EventsPage : UserControl, IDisposable
+public partial class EventsPage : UserControl, IToolPage, IDisposable
 {
     private const int PageSize = 200;
     private const int CopyDays = 7;

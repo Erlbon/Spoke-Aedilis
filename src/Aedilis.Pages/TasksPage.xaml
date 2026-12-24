@@ -1,0 +1,156 @@
+<UserControl x:Class="Aedilis.Pages.TasksPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="clr-namespace:Aedilis.Pages"
+             xmlns:look="clr-namespace:Aedilis.Pages.Look"
+             FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
+             Background="{DynamicResource SettingsWindowBackground}"
+             AutomationProperties.Name="{pages:Say Tasks}">
+    <!-- The Tasks page: the scheduled tasks above, the picked task's details below, the wait line at the foot. It only reads. -->
+    <Grid Margin="14,10,14,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Style="{DynamicResource PageHeading}" Text="{pages:Say Tasks}" Margin="0,0,0,4" />
+            <StackPanel Style="{DynamicResource DoubleRule}"><Border /><Border Margin="0,1,0,0" /></StackPanel>
+        </StackPanel>
+
+        <WrapPanel Grid.Row="1" Margin="0,0,0,2">
+            <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
+                <TextBlock Text="{pages:Say Search}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="SearchBox" Style="{DynamicResource RodaTextBox}" Width="240" AutomationProperties.Name="{pages:Say SearchTasks}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
+                <Button x:Name="AllButton" Style="{DynamicResource RodaSegment}" Content="{pages:Say All}" Padding="12,3" />
+                <Button x:Name="RunningButton" Style="{DynamicResource RodaSegment}" Content="{pages:Say TaskRunning}" Padding="12,3" Margin="4,0,0,0" />
+                <Button x:Name="DisabledButton" Style="{DynamicResource RodaSegment}" Content="{pages:Say TaskDisabled}" Padding="12,3" Margin="4,0,0,0" />
+                <Button x:Name="FailedButton" Style="{DynamicResource RodaSegment}" Content="{pages:Say TaskFailed}" Padding="12,3" Margin="4,0,0,0" />
+                <ToggleButton x:Name="HideWindowsToggle" Style="{DynamicResource RodaToggle}" Content="{pages:Say HideWindowsTasks}"
+                              ToolTip="{pages:Say HideWindowsTasksTip}" Padding="12,3" Margin="14,0,0,0" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <Button x:Name="RefreshButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Refresh}" ToolTip="{pages:Say RefreshTip}"
+                        Command="NavigationCommands.Refresh" Padding="12,3" Margin="0,0,8,0" />
+                <Button x:Name="CopyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Copy}" ToolTip="{pages:Say CopyTip}"
+                        Command="ApplicationCommands.Copy" Padding="12,3" Margin="0,0,8,0" />
+                <Button x:Name="SaveButton" Style="{DynamicResource RodaButton}" Content="{pages:Say SaveList}" Command="ApplicationCommands.SaveAs"
+                        Padding="12,3" Margin="0,0,8,0" />
+                <Button x:Name="OpenToolButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenWindowsTasks}" Padding="12,3" />
+            </StackPanel>
+        </WrapPanel>
+
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="3*" MinHeight="120" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="2*" MinHeight="110" />
+            </Grid.RowDefinitions>
+
+            <look:CutBorder Style="{DynamicResource Pane}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
+                        <Grid Margin="9,0,26,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="5*" />
+                                <ColumnDefinition Width="4*" />
+                                <ColumnDefinition Width="100" />
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="3*" />
+                                <ColumnDefinition Width="130" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="NameHeading" Style="{DynamicResource ColumnHeading}" Content="{pages:Say ColName}" />
+                            <Button x:Name="FolderHeading" Grid.Column="1" Style="{DynamicResource ColumnHeading}" Content="{pages:Say ColFolder}" />
+                            <Button x:Name="StateHeading" Grid.Column="2" Style="{DynamicResource ColumnHeading}" Content="{pages:Say ColStatus}" />
+                            <Button x:Name="LastRunHeading" Grid.Column="3" Style="{DynamicResource ColumnHeading}" Content="{pages:Say ColLastRun}" />
+                            <Button x:Name="ResultHeading" Grid.Column="4" Style="{DynamicResource ColumnHeading}" Content="{pages:Say ColLastResult}" />
+                            <Button x:Name="NextRunHeading" Grid.Column="5" Style="{DynamicResource ColumnHeading}" Content="{pages:Say ColNextRun}" />
+                        </Grid>
+                        <StackPanel Style="{DynamicResource DoubleRule}" Margin="8,0"><Border /><Border Margin="0,1,0,0" /></StackPanel>
+                    </StackPanel>
+                    <Grid>
+                        <ListBox x:Name="List" Style="{DynamicResource RowList}" ItemContainerStyle="{DynamicResource Row}"
+                                 ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="{pages:Say Tasks}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="5*" />
+                                            <ColumnDefinition Width="4*" />
+                                            <ColumnDefinition Width="100" />
+                                            <ColumnDefinition Width="130" />
+                                            <ColumnDefinition Width="3*" />
+                                            <ColumnDefinition Width="130" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Folder}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" Style="{DynamicResource Muted}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding State}" />
+                                        <TextBlock Grid.Column="3" Text="{Binding LastRun}" />
+                                        <TextBlock Grid.Column="4" Text="{Binding Result}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" Foreground="{Binding ResultBrush}" />
+                                        <TextBlock Grid.Column="5" Text="{Binding NextRun}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="NoMatch" Text="{pages:Say NoTaskMatches}" Style="{DynamicResource Muted}" Margin="14" Visibility="Collapsed"
+                                   VerticalAlignment="Top" />
+                    </Grid>
+                </DockPanel>
+            </look:CutBorder>
+
+            <GridSplitter Grid.Row="1" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="Transparent" ShowsPreview="False"
+                          ResizeBehavior="PreviousAndNext" />
+
+            <look:CutBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
+                <Grid>
+                    <TextBlock x:Name="PickHint" Text="{pages:Say PickTask}" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" />
+                    <ScrollViewer x:Name="Details" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                        <Grid Margin="14,10,14,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock x:Name="DetailTitle" Style="{DynamicResource PaneHeading}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="DetailFolder" Style="{DynamicResource Muted}" Margin="0,0,0,6" TextWrapping="Wrap" />
+                                <TextBlock x:Name="DetailDescription" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="{pages:Say RunsAs}" Style="{DynamicResource Muted}" Margin="0,0,14,4" />
+                                    <TextBlock x:Name="FactAccount" Grid.Column="1" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="1" Text="{pages:Say ColLastResult}" Style="{DynamicResource Muted}" Margin="0,0,14,4" />
+                                    <TextBlock x:Name="FactResult" Grid.Row="1" Grid.Column="1" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="2" Text="{pages:Say Author}" Style="{DynamicResource Muted}" Margin="0,0,14,4" />
+                                    <TextBlock x:Name="FactAuthor" Grid.Row="2" Grid.Column="1" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                </Grid>
+                                <Button x:Name="ExportButton" Style="{DynamicResource RodaButton}" Content="{pages:Say ExportTask}" HorizontalAlignment="Left"
+                                        Padding="12,3" Margin="0,6,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="{pages:Say WhenItRuns}" Style="{DynamicResource PaneHeading}" Margin="0,0,0,4" />
+                                <TextBlock x:Name="TriggersText" TextWrapping="Wrap" />
+                                <TextBlock Text="{pages:Say WhatItDoes}" Style="{DynamicResource PaneHeading}" Margin="0,12,0,4" />
+                                <TextBlock x:Name="ActionsText" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+                </Grid>
+            </look:CutBorder>
+        </Grid>
+
+        <look:WaitLine x:Name="Status" Grid.Row="3" Margin="2,10,0,0" />
+    </Grid>
+</UserControl>

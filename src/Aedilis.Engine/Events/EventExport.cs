@@ -6,23 +6,20 @@ namespace Aedilis.Engine.Events;
 
 public static class EventExport
 {
-    /// <summary>The events as CSV with a header line, in the order given. A field that holds a comma, a quote or a line break is
-    /// put in quotes, with each quote doubled.</summary>
+    /// <summary>The events as CSV with a header line, in the order given.</summary>
     public static string ToCsv(IEnumerable<EventEntry> entries)
     {
-        var csv = new StringBuilder("Level,Time,Source,ID,Log,Computer,Message\r\n");
+        var csv = new StringBuilder(Csv.Line("Level", "Time", "Source", "ID", "Log", "Computer", "Message"));
         foreach (var e in entries)
         {
-            csv.Append(string.Join(",", new[]
-            {
+            csv.Append(Csv.Line(
                 e.Severity.ToString(),
                 e.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
                 e.Source,
                 e.Id.ToString(CultureInfo.InvariantCulture),
                 e.Log,
                 e.Computer,
-                e.Message,
-            }.Select(Field))).Append("\r\n");
+                e.Message));
         }
         return csv.ToString();
     }
@@ -35,7 +32,4 @@ public static class EventExport
     /// Viewer can open. The words in the text are not applied. Windows will not overwrite an existing file.</summary>
     public static void SaveEvtx(EventSource source, EventFilter filter, string targetFile) =>
         EventLogSession.GlobalSession.ExportLog(source.Path, source.IsFile ? PathType.FilePath : PathType.LogName, filter.ToXPath(), targetFile);
-
-    private static string Field(string text) =>
-        text.IndexOfAny([',', '"', '\r', '\n']) < 0 ? text : "\"" + text.Replace("\"", "\"\"") + "\"";
 }

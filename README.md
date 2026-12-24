@@ -1,7 +1,7 @@
 # Spoke-Aedilis
 
-The administration tools of Windows, in one window with a strip of pages: **Services** and **Events** are built;
-Tasks, Devices and Registry open Windows' own tool until their pages are. A Spoke of
+The administration tools of Windows, in one window with a strip of pages: **Services**, **Events** and **Tasks** are
+built; Devices and Registry open Windows' own tool until their pages are. A Spoke of
 [Roda](https://github.com/Erlbon/Roda). *Aedilis* is Latin for the aedile, the Roman official who kept the city's
 buildings, streets and markets in order. Like every Roda Spoke, it has a repository and a licence of its own: Apache 2.0.
 
@@ -28,6 +28,10 @@ and their failure paths are tested. A change confirmed in Windows' own question 
   changes a log. The **Security** log is kept from a plain user by Windows: after one Windows question, the page shows
   the last 7 days from a copy of the log, which is deleted when you leave the log, close the window or refresh (which
   asks again). A button opens Windows' own Event Viewer.
+- **Tasks.** The scheduled tasks with when each runs and what it does, in words, and how its last run went; searched,
+  filtered by All, Running, Disabled or Failed last time, with or without Windows' own, sorted by any column; copy a
+  task, save the list as `.csv`, export a task as `.xml`. It changes nothing yet: a button opens Windows' own Task
+  Scheduler for that. Windows leaves out the tasks that only an administrator may see.
 - **The window.** One window for each Windows session. Roda's look (Metal Light or Dark, from Roda's settings) and
   words (English and Norwegian, from Roda's language). Every button, box and list has a name for a screen reader, tested
 in both languages; not tried with a real screen reader.
