@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Aedilis/Aedilis.csproj" />
     <Project Path="src/Aedilis.Engine/Aedilis.Engine.csproj" />
     <Project Path="src/Aedilis.Pages/Aedilis.Pages.csproj" />
   </Folder>

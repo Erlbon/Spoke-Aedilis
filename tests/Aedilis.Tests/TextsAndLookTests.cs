@@ -39,4 +39,38 @@ public class TextsAndLookTests
         Assert.Equal("Wood Light", Palette.ThemeFromJson("{ \"Language\": \"nb\", \"Theme\" : \"Wood Light\", \"Volume\": 3 }"));
         Assert.Null(Palette.ThemeFromJson("{ \"Language\": \"nb\" }"));
     }
+
+    [Fact]
+    public void Roda_s_settings_file_gives_the_look_and_the_language_and_a_file_Roda_holds_open_counts_as_missing()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string file = Path.Combine(folder, "settings.json");
+        string before = Palette.SettingsFile;
+        try
+        {
+            Palette.SettingsFile = file;
+            Assert.True(Palette.RodaIsDark());     // no file: Roda's default look
+            Assert.Null(Palette.RodaLanguage());   // no file: Windows' own language
+
+            File.WriteAllText(file, "{ \"Language\": \"nb_NO\", \"Theme\": \"Metal Light\" }");
+            Assert.False(Palette.RodaIsDark());
+            Assert.Equal("nb", Palette.RodaLanguage());
+
+            File.WriteAllText(file, "{ \"Language\": \"de_DE\" }");
+            Assert.Equal("en", Palette.RodaLanguage());   // a language this program has no words for
+            File.WriteAllText(file, "{ }");
+            Assert.Equal("en", Palette.RodaLanguage());   // Roda starts in English
+
+            File.WriteAllText(file, "{ \"Theme\": \"Metal Light\" }");
+            using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);   // Roda is writing it
+            Assert.True(Palette.RodaIsDark());
+            Assert.Null(Palette.RodaLanguage());
+        }
+        finally
+        {
+            Palette.SettingsFile = before;
+        }
+        Directory.Delete(folder, true);
+    }
 }

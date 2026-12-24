@@ -22,11 +22,15 @@ public class PictureTests
         {
             Texts.Language = language;
             string look = $"{(dark ? "dark" : "light")}-{language}";
-            Keep(folder, $"services-{look}", await ServicesPicture(dark, waiting: false));
-            Keep(folder, $"services-reading-{look}", await ServicesPicture(dark, waiting: true));
+            Keep(folder, $"services-{look}", await ServicesPicture(dark, "list"));
+            Keep(folder, $"services-reading-{look}", await ServicesPicture(dark, "reading"));
+            Keep(folder, $"services-question-{look}", await ServicesPicture(dark, "question"));
+            Keep(folder, $"services-refused-{look}", await ServicesPicture(dark, "refused"));
             Keep(folder, $"events-{look}", await EventsPicture(dark, "list"));
             Keep(folder, $"events-reading-{look}", await EventsPicture(dark, "reading"));
             Keep(folder, $"events-needs-rights-{look}", await EventsPicture(dark, "rights"));
+            Keep(folder, $"events-copy-{look}", await EventsPicture(dark, "copy"));
+            Keep(folder, $"window-{look}", await WindowPicture(dark));
         }
         Texts.Language = "en";
     });
@@ -39,8 +43,9 @@ public class PictureTests
         if (folder != null) PageActions.SavePng(picture, Path.Combine(folder, name + ".png"));
     }
 
-    private static async Task<BitmapSource> ServicesPicture(bool dark, bool waiting)
+    private static async Task<BitmapSource> ServicesPicture(bool dark, string state)
     {
+        bool waiting = state == "reading";
         using var release = new ManualResetEventSlim(!waiting);
         var page = new ServicesPage(dark, () =>
         {
@@ -52,7 +57,15 @@ public class PictureTests
         else
         {
             await loading;
-            page.List.SelectedIndex = page.Shown.ToList().FindIndex(s => s.Name == "AudioEndpointBuilder");
+            string pick = state switch { "question" => "RpcSs", "refused" => "TermService", _ => "AudioEndpointBuilder" };
+            page.List.SelectedIndex = page.Shown.ToList().FindIndex(s => s.Name == pick);
+            if (state == "question") PageActions.Click(page.StopButton);
+            if (state == "refused")
+            {
+                page.Elevate = _ => Task.FromResult(1058);
+                PageActions.Click(page.StartButton);
+                await page.Changed;
+            }
         }
         var picture = await PageActions.Render(page, Width, Height);
         release.Set();
@@ -63,10 +76,15 @@ public class PictureTests
     private static async Task<BitmapSource> EventsPicture(bool dark, string state)
     {
         var log = new FakeLog(Events());
-        log.NeedsRightsFor = state == "rights" ? "Security" : null;
+        log.NeedsRightsFor = state is "rights" or "copy" ? "Security" : null;
         log.Stuck = state == "reading";
+        string copyFolder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
         using var page = new EventsPage(dark, log.Open, () =>
-            [new LogInfo("System", 41210), new LogInfo("Application", 9034), new LogInfo("Security", null), new LogInfo("Setup", 112)]);
+            [new LogInfo("System", 41210), new LogInfo("Application", 9034), new LogInfo("Security", null), new LogInfo("Setup", 112)])
+        {
+            CopyFolder = copyFolder,
+            Elevate = _ => Task.FromResult(0),
+        };
         var loading = page.LoadAsync();
         if (state == "reading")
         {
@@ -76,17 +94,32 @@ public class PictureTests
         else
         {
             await loading;
-            if (state == "rights")
+            if (state is "rights" or "copy")
             {
                 page.LogBox.SelectedIndex = page.LogBox.Items.Cast<object>().ToList().FindIndex(item => item.ToString()!.StartsWith("Security"));
                 await page.SettledAsync();
+                if (state == "copy")
+                {
+                    PageActions.Click(page.AskRightsButton);
+                    await page.SettledAsync();
+                    page.List.SelectedIndex = 1;
+                }
             }
             else page.List.SelectedIndex = 1;
         }
         var picture = await PageActions.Render(page, Width, Height);
         if (state == "reading") PageActions.Click(page.StopButton);
         await loading;
+        if (Directory.Exists(copyFolder)) Directory.Delete(copyFolder, true);
         return picture;
+    }
+
+    private static async Task<BitmapSource> WindowPicture(bool dark)
+    {
+        using var shell = new ShellView(dark, () => new ServicesPage(dark, Services), () => new EventsPage(dark, new FakeLog(Events()).Open, () => []));
+        await shell.ShowPageAsync(AedilisPage.Services);
+        shell.ServicesPage!.List.SelectedIndex = shell.ServicesPage.Shown.ToList().FindIndex(s => s.Name == "Spooler");
+        return await PageActions.Render(shell, Width, Height);
     }
 
     private static ServiceEntry Svc(string name, string display, ServiceState state, StartKind start, string description, string account, string path, params string[] needs) =>

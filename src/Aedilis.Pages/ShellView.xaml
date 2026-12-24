@@ -1,0 +1,20 @@
+<UserControl x:Class="Aedilis.Pages.ShellView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="clr-namespace:Aedilis.Pages"
+             FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
+             Background="{DynamicResource SettingsWindowBackground}"
+             AutomationProperties.Name="{pages:Say AppTitle}">
+    <!-- What the window holds (card 4285 A): a strip with the pages that are built and, beside them, the tools whose pages are not
+         built yet and that open Windows' own tool until they are; and the page that is shown, below. -->
+    <DockPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="14,10,14,0" AutomationProperties.Name="{pages:Say ToolsStrip}">
+            <Button x:Name="ServicesTab" Style="{DynamicResource RodaSegment}" Content="{pages:Say Services}" Padding="16,4" Margin="0,0,4,0" />
+            <Button x:Name="EventsTab" Style="{DynamicResource RodaSegment}" Content="{pages:Say Events}" Padding="16,4" Margin="0,0,24,0" />
+            <Button x:Name="TasksButton" Style="{DynamicResource RodaButton}" Padding="12,4" Margin="0,0,8,0" ToolTip="{pages:Say OpensWindowsTool}" />
+            <Button x:Name="DevicesButton" Style="{DynamicResource RodaButton}" Padding="12,4" Margin="0,0,8,0" ToolTip="{pages:Say OpensWindowsTool}" />
+            <Button x:Name="RegistryButton" Style="{DynamicResource RodaButton}" Padding="12,4" ToolTip="{pages:Say OpensWindowsTool}" />
+        </WrapPanel>
+        <ContentControl x:Name="Host" Focusable="False" IsTabStop="False" />
+    </DockPanel>
+</UserControl>

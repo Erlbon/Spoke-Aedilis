@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The administration tools Spoke's pages: a Services page and an Events page as WPF controls, in Roda's look (Metal Light and
-       Dark) with their own English and Norwegian words. The window that holds them is not built yet (question 4285). -->
+       Dark) with their own English and Norwegian words, and the view that holds them with a strip (ShellView). The program that
+       shows the view in a window is src/Aedilis. -->
   <PropertyGroup>
     <RootNamespace>Aedilis.Pages</RootNamespace>
     <Description>The administration tools Spoke's pages: Services and Events.</Description>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The administration tools Spoke's program: one window with a strip of pages (Services, Events). It starts as the user and
+       never asks Windows to run it with rights: each change asks Windows by itself (Aedilis.Engine/Rights). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>aedilis</AssemblyName>
+    <RootNamespace>Aedilis</RootNamespace>
+    <Description>The administration tools Spoke: Windows services and event logs.</Description>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Aedilis.Pages\Aedilis.Pages.csproj" />
+  </ItemGroup>
+
+</Project>
