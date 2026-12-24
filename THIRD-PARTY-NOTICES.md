@@ -1,8 +1,8 @@
 # Third-party notices
 
 The administration tools Spoke is licensed under the Apache License 2.0 (see `LICENSE`). It ships the libraries below as
-NuGet packages; no code of theirs is copied into this repository. Licences and copyright lines were read from each
-package's `.nuspec` in the NuGet cache on 24 Dec 2026.
+NuGet packages (no code of theirs is copied into this repository) and the font files below. Licences and copyright lines
+were read from each package's `.nuspec` in the NuGet cache, and the font's from its own licence file, on 24 Dec 2026.
 
 ## Under the MIT License
 
@@ -30,3 +30,18 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 Each of the three packages also carries Microsoft's general `THIRD-PARTY-NOTICES.TXT` for the .NET runtime (the same file
 in all three, which were compared). It is provided by Microsoft for information only, and was not checked line by line
 against these three libraries.
+
+## Under the SIL Open Font License 1.1
+
+| Font | Files | Copyright |
+|---|---|---|
+| Jost, the pages' text font | `Jost-Regular.ttf`, `Jost-SemiBold.ttf`, built into the program unchanged | Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type) |
+
+The font files are byte for byte the ones in Roda's source (compared by hash, 24 Dec 2026). The licence text is
+`src/AdminTools.Pages/Fonts/Jost-OFL.txt`; it is copied beside the program as `Jost-OFL.txt`.
+
+## Copied from the owner's other projects
+
+The look of the pages is copied from Roda (the wheel, the wait line, the button and input styles, the theme colours) and
+from the Quaero Spoke (the cut-corner border). Both are the same owner's and public under the Apache License 2.0 (as GitHub
+shows, 24 Dec 2026). Each copied file says in its first lines where it came from.

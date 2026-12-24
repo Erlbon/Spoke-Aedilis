@@ -1,0 +1,525 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Xml;
+using System.Xml.Linq;
+using AdminTools.Engine.Events;
+using Microsoft.Win32;
+
+namespace AdminTools.Pages;
+
+/// <summary>The Events page: a log of this PC, or a saved .evtx file, newest first, a page at a time, narrowed by level, time and
+/// words. It can save what it shows. It never clears or changes a log.</summary>
+public partial class EventsPage : UserControl, IDisposable
+{
+    private const int PageSize = 200;
+    private static readonly string[] WindowsLogs = ["Application", "Security", "Setup", "System"];
+
+    private readonly Func<EventSource, EventFilter, IEventPages> _open;
+    private readonly Func<IReadOnlyList<LogInfo>> _listLogs;
+    private readonly ObservableCollection<EventRow> _items = [];
+    private readonly ObservableCollection<LogChoice> _logs = [];
+    private readonly (ToggleButton Button, EventSeverity Severity)[] _levels;
+    // one read or save at a time: a newer one cancels the one running and takes its turn at the gate
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private CancellationTokenSource _cancel = new();
+    private IEventPages? _pages;
+    private string? _message;      // what the status line says in place of the count: a problem, or what was saved
+    private bool _needsRights, _fillingLogs, _busy, _saving, _stopped;
+    private int _readSoFar;
+
+    /// <param name="dark">Roda's Dark look; Metal Light when false.</param>
+    /// <param name="open">How a log is opened for reading: Windows' own unless a test or a picture gives made-up events.</param>
+    /// <param name="listLogs">Where the list of logs comes from: Windows' own unless a test or a picture gives made-up ones.</param>
+    public EventsPage(bool dark = false, Func<EventSource, EventFilter, IEventPages>? open = null, Func<IReadOnlyList<LogInfo>>? listLogs = null)
+    {
+        _open = open ?? ((source, filter) => new EventReader(source, filter));
+        _listLogs = listLogs ?? EventCatalogue.ListWithEvents;
+        Look.Palette.Apply(Resources, dark);
+        InitializeComponent();
+        _levels = [(CriticalToggle, EventSeverity.Critical), (ErrorToggle, EventSeverity.Error), (WarningToggle, EventSeverity.Warning),
+                   (InformationToggle, EventSeverity.Information), (VerboseToggle, EventSeverity.Verbose)];
+
+        List.ItemsSource = _items;
+        LogBox.ItemsSource = _logs;
+        foreach (string name in new[] { "System", "Application", "Security", "Setup" }) _logs.Add(new LogChoice(name, name, EventSource.Log(name)));
+        LogBox.SelectedIndex = 0;
+        TimeBox.ItemsSource = new[]
+        {
+            new TimeChoice(Phrase.AnyTime, null), new TimeChoice(Phrase.LastHour, TimeSpan.FromHours(1)), new TimeChoice(Phrase.Last24Hours, TimeSpan.FromHours(24)),
+            new TimeChoice(Phrase.Last7Days, TimeSpan.FromDays(7)), new TimeChoice(Phrase.Last30Days, TimeSpan.FromDays(30)),
+        };
+        TimeBox.SelectedIndex = 0;
+        PickGeneral(true);
+
+        LogBox.SelectionChanged += async (_, _) => { if (!_fillingLogs) await RestartAsync(); };
+        TimeBox.SelectionChanged += async (_, _) => await RestartAsync();
+        foreach (var (button, _) in _levels)
+        {
+            button.Checked += async (_, _) => await RestartAsync();
+            button.Unchecked += async (_, _) => await RestartAsync();
+        }
+        SearchBox.TextChanged += async (_, _) => await RestartAsync(TimeSpan.FromMilliseconds(350));
+        SearchBox.PreviewKeyDown += OnSearchKey;
+        PreviewKeyDown += OnPageKey;
+        OlderButton.Click += async (_, _) => await ReadOlderAsync();
+        OpenFileButton.Click += (_, _) => OpenFileWithDialog();
+        StopButton.Click += (_, _) => Stop();
+        GeneralButton.Click += (_, _) => PickGeneral(true);
+        XmlButton.Click += (_, _) => PickGeneral(false);
+        List.SelectionChanged += (_, _) => ShowDetails();
+        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await RestartAsync(), (_, e) => e.CanExecute = !_saving));
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyPicked(), (_, e) => e.CanExecute = List.SelectedItem != null));
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.SaveAs, (_, _) => SaveWithDialog(), (_, e) => e.CanExecute = !_busy && _pages != null));
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusSearch()));
+    }
+
+    public void FocusSearch()
+    {
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+    }
+
+    /// <summary>Reads the first events of the log and lists the logs of this PC. The list of logs is slow, so it is read while the
+    /// events are; the wait line runs until both are done.</summary>
+    public Task LoadAsync() => Run(async cts =>
+    {
+        var logs = Task.Run(_listLogs);
+        try
+        {
+            await ReadFirstAsync(cts);
+        }
+        finally
+        {
+            // the list of logs does not depend on the filter: a read that was replaced or stopped still waits for it
+            await FillLogsWhenListedAsync(logs);
+        }
+    });
+
+    /// <summary>Reads the log again from its newest event, with the filter as it stands. <paramref name="delay"/> lets a word being typed finish.</summary>
+    public Task RestartAsync(TimeSpan? delay = null) => Run(async cts =>
+    {
+        if (delay is { } wait) await Task.Delay(wait, cts.Token);
+        await ReadFirstAsync(cts);
+    });
+
+    /// <summary>Opens a saved .evtx file as a log of its own, at the top of the list of logs.</summary>
+    public Task OpenFileAsync(string file)
+    {
+        string name = Path.GetFileName(file);
+        var choice = new LogChoice(name, name, EventSource.File(file));
+        _fillingLogs = true;
+        _logs.Insert(0, choice);
+        LogBox.SelectedItem = choice;
+        _fillingLogs = false;
+        return RestartAsync();
+    }
+
+    /// <summary>Saves what matches the level, time and words: .evtx through Windows (the words are not applied there), .csv and .xml by
+    /// reading every matching event.</summary>
+    public Task SaveAsync(string file) => Run(async cts =>
+    {
+        var log = CurrentLog;
+        var filter = CurrentFilter();
+        _saving = true;
+        UpdateEnabled();
+        _readSoFar = 0;
+        string extension = Path.GetExtension(file).ToLowerInvariant();
+        bool evtx = extension == ".evtx";
+        // Windows' own export of an .evtx file cannot be stopped or counted; reading events for .csv and .xml can
+        BeginWait(Texts.Say(Phrase.Saving), evtx ? null : () => Texts.Say(Phrase.EventsRead, Volatile.Read(ref _readSoFar)), stoppable: !evtx);
+        _message = null;
+        try
+        {
+            if (evtx)
+            {
+                await Task.Run(() =>
+                {
+                    File.Delete(file);   // Windows will not write over a file; the Save box already asked
+                    EventExport.SaveEvtx(log.Source, filter, file);
+                }, cts.Token);
+                _message = Texts.Say(filter.Text.Length > 0 ? Phrase.SavedToEvtx : Phrase.SavedTo, Path.GetFileName(file));
+            }
+            else
+            {
+                var all = await Task.Run(() => ReadAll(log.Source, filter, cts.Token), cts.Token);
+                if (all == null)   // stopped: nothing is written
+                {
+                    _message = Texts.Say(Phrase.StoppedSaving);
+                    return;
+                }
+                await File.WriteAllTextAsync(file, extension == ".csv" ? EventExport.ToCsv(all) : EventExport.ToXml(all), new UTF8Encoding(true), cts.Token);
+                _message = Texts.Say(Phrase.SavedTo, Path.GetFileName(file));
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)   // a folder that cannot be written to, a full disk, a log that cannot be read
+        {
+            _message = Texts.Say(Phrase.CouldNotSave, e.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    });
+
+    /// <summary>Waits until no read or save is running.</summary>
+    internal async Task SettledAsync()
+    {
+        await _gate.WaitAsync();
+        _gate.Release();
+    }
+
+    internal IReadOnlyList<EventEntry> Shown => _items.Select(r => r.Entry).ToList();
+
+    internal EventEntry? Picked => (List.SelectedItem as EventRow)?.Entry;
+
+    internal EventFilter CurrentFilter()
+    {
+        var back = (TimeBox.SelectedItem as TimeChoice)?.Span;
+        return new EventFilter
+        {
+            Severities = _levels.Where(l => l.Button.IsChecked == true).Select(l => l.Severity).ToList(),
+            From = back is { } span ? DateTimeOffset.Now - span : null,
+            Text = SearchBox.Text.Trim(),
+        };
+    }
+
+    public void Dispose()
+    {
+        _cancel.Cancel();
+        _pages?.Dispose();
+    }
+
+    private LogChoice CurrentLog => (LogChoice)LogBox.SelectedItem;
+
+    // A new read or save cancels the one running and waits for it; one that was replaced while it waited does nothing.
+    private async Task Run(Func<CancellationTokenSource, Task> work)
+    {
+        _cancel.Cancel();
+        _stopped = false;
+        var mine = _cancel = new CancellationTokenSource();
+        await _gate.WaitAsync();
+        _busy = true;
+        UpdateEnabled();
+        try
+        {
+            if (mine.IsCancellationRequested && !ReferenceEquals(mine, _cancel)) return;
+            await work(mine);
+        }
+        catch (OperationCanceledException)
+        {
+            // replaced by a newer filter, or stopped before it began: nothing to show
+        }
+        finally
+        {
+            _busy = false;
+            if (ReferenceEquals(mine, _cancel)) Finish();
+            _gate.Release();
+        }
+    }
+
+    private async Task ReadFirstAsync(CancellationTokenSource cts)
+    {
+        ClearEvents();
+        var log = CurrentLog;
+        var filter = CurrentFilter();
+        BeginWait(Texts.Say(Phrase.ReadingLog, log.Name));
+        await Guarded(log, async () =>
+        {
+            _pages = await Task.Run(() => _open(log.Source, filter), cts.Token);
+            await ReadMoreAsync(cts);
+        });
+    }
+
+    private Task ReadOlderAsync() => Run(async cts =>
+    {
+        if (_pages == null) return;
+        _message = null;
+        BeginWait(Texts.Say(Phrase.ReadingLog, CurrentLog.Name));
+        await Guarded(CurrentLog, () => ReadMoreAsync(cts));
+    });
+
+    // A page the user stopped holds what was read so far; one that a newer filter replaced is dropped with the list it belonged to.
+    private async Task ReadMoreAsync(CancellationTokenSource cts)
+    {
+        var pages = _pages!;
+        var page = await Task.Run(() => pages.ReadPage(PageSize, cts.Token), cts.Token);
+        if (cts.IsCancellationRequested && !ReferenceEquals(cts, _cancel)) return;
+        foreach (var entry in page) _items.Add(MakeRow(entry));
+    }
+
+    private async Task Guarded(LogChoice log, Func<Task> read)
+    {
+        try
+        {
+            await read();
+        }
+        catch (NeedsRightsException)
+        {
+            _needsRights = true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)   // Windows' own words: the log is gone, the file is damaged, the service is off
+        {
+            _message = Texts.Say(Phrase.CouldNotReadLog, log.Name, e.Message);
+        }
+    }
+
+    private List<EventEntry>? ReadAll(EventSource source, EventFilter filter, CancellationToken cancel)
+    {
+        using var reader = _open(source, filter);
+        var all = new List<EventEntry>();
+        while (!reader.Finished && !cancel.IsCancellationRequested)
+        {
+            all.AddRange(reader.ReadPage(500, cancel));
+            Volatile.Write(ref _readSoFar, all.Count);
+        }
+        return cancel.IsCancellationRequested ? null : all;
+    }
+
+    private void ClearEvents()
+    {
+        _pages?.Dispose();
+        _pages = null;
+        _items.Clear();
+        _message = null;
+        _needsRights = false;
+    }
+
+    private void BeginWait(string text, Func<string>? percent = null, bool stoppable = true)
+    {
+        Status.Begin(text, percent);
+        StopButton.Visibility = stoppable ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // The newest operation ends the wait; the notice and the status line say how it went.
+    private void Finish()
+    {
+        StopButton.Visibility = Visibility.Collapsed;
+        string status = "";
+        Notice.Visibility = Visibility.Visible;
+        if (_needsRights) Notice.Text = Texts.Say(Phrase.NeedsRightsText, CurrentLog.Name);
+        else if (_message == null && _items.Count == 0 && !_stopped) Notice.Text = Texts.Say(Phrase.NoEvents);
+        else
+        {
+            Notice.Visibility = Visibility.Collapsed;
+            status = _message ?? Texts.Say(_stopped ? Phrase.StoppedReading : _pages is { Finished: true } ? Phrase.EventsAll : Phrase.EventsNewest, _items.Count);
+        }
+        Status.End(status);
+        UpdateEnabled();
+    }
+
+    private void UpdateEnabled()
+    {
+        Filters.IsEnabled = !_saving;
+        SearchBox.IsEnabled = !_saving;
+        OlderButton.IsEnabled = !_busy && _pages is { Finished: false };
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void Stop()
+    {
+        _stopped = true;
+        _cancel.Cancel();
+    }
+
+    private async Task FillLogsWhenListedAsync(Task<IReadOnlyList<LogInfo>> logs)
+    {
+        if (!logs.IsCompleted) Status.Step(Texts.Say(Phrase.ListingLogs));
+        IReadOnlyList<LogInfo> found;
+        try
+        {
+            found = await logs;
+        }
+        catch (Exception)   // Windows' list of logs can fail in many ways: the four standard logs stay, and reading one says why
+        {
+            return;
+        }
+        FillLogs(found);
+    }
+
+    private void FillLogs(IReadOnlyList<LogInfo> found)
+    {
+        var current = CurrentLog;
+        _fillingLogs = true;
+        var files = _logs.Where(l => l.Source.IsFile).ToList();
+        _logs.Clear();
+        foreach (var file in files) _logs.Add(file);
+        // Windows' own logs first, then the rest, as Event Viewer lists them
+        foreach (var info in found.OrderBy(l => WindowsLogRank(l.Name)).ThenBy(l => l.Name, StringComparer.CurrentCultureIgnoreCase))
+            _logs.Add(new LogChoice(info.Name, info.Count is { } n ? $"{info.Name} ({n.ToString("N0", CultureInfo.CurrentCulture)})" : info.Name, EventSource.Log(info.Name)));
+        if (!_logs.Any(l => l.Source == current.Source)) _logs.Insert(files.Count, current);
+        LogBox.SelectedItem = _logs.First(l => l.Source == current.Source);
+        _fillingLogs = false;
+    }
+
+    private static int WindowsLogRank(string name)
+    {
+        int rank = Array.IndexOf(WindowsLogs, name);
+        return rank >= 0 ? rank : WindowsLogs.Length;
+    }
+
+    private EventRow MakeRow(EventEntry entry)
+    {
+        var (phrase, brush) = entry.Severity switch
+        {
+            EventSeverity.Critical => (Phrase.LevelCritical, "RodaBarBatteryLow"),
+            EventSeverity.Error => (Phrase.LevelError, "RodaBarBatteryLow"),
+            EventSeverity.Warning => (Phrase.LevelWarning, "LevelWarn"),
+            EventSeverity.Verbose => (Phrase.LevelVerbose, "RodaBarMuted"),
+            _ => (Phrase.LevelInformation, "RodaBarMuted"),
+        };
+        return new EventRow(entry, Texts.Say(phrase), (Brush)FindResource(brush));
+    }
+
+    private void ShowDetails()
+    {
+        if (List.SelectedItem is not EventRow row)
+        {
+            PickHint.Visibility = Visibility.Visible;
+            Details.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var e = row.Entry;
+        PickHint.Visibility = Visibility.Collapsed;
+        Details.Visibility = Visibility.Visible;
+        FactLevel.Text = row.Level;
+        FactTime.Text = row.Time;
+        FactSource.Text = e.Source;
+        FactId.Text = row.Id;
+        FactLog.Text = e.Log;
+        FactComputer.Text = e.Computer;
+        MessageBox.Text = e.Message;
+        XmlBox.Text = Indented(e.Xml);
+    }
+
+    // Windows writes well-formed XML, but an event is text from any program: if it will not parse, show it as it came
+    internal static string Indented(string xml)
+    {
+        try
+        {
+            return XDocument.Parse(xml).ToString();
+        }
+        catch (XmlException)
+        {
+            return xml;
+        }
+    }
+
+    private void PickGeneral(bool general)
+    {
+        GeneralButton.Tag = general ? "sel" : null;
+        XmlButton.Tag = general ? null : "sel";
+        AutomationProperties.SetItemStatus(GeneralButton, general ? Texts.Say(Phrase.Selected) : "");
+        AutomationProperties.SetItemStatus(XmlButton, general ? "" : Texts.Say(Phrase.Selected));
+        MessageBox.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
+        XmlBox.Visibility = general ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>What Copy puts on the clipboard for the picked event: its facts and its message, as Event Viewer's "copy details as text".</summary>
+    internal static string DetailsText(EventEntry e) => string.Join(Environment.NewLine,
+        $"{Texts.Say(Phrase.LogLabel)}: {e.Log}",
+        $"{Texts.Say(Phrase.ColSource)}: {e.Source}",
+        $"{Texts.Say(Phrase.Time)}: {e.Time.LocalDateTime.ToString("G", CultureInfo.CurrentCulture)}",
+        $"{Texts.Say(Phrase.ColEventId)}: {e.Id}",
+        $"{Texts.Say(Phrase.Level)}: {e.Severity}",
+        $"{Texts.Say(Phrase.Computer)}: {e.Computer}",
+        "",
+        e.Message);
+
+    private void CopyPicked()
+    {
+        if (Picked is not { } entry) return;
+        try
+        {
+            Clipboard.SetDataObject(DetailsText(entry), true);
+            Status.End(Texts.Say(Phrase.Copied));
+        }
+        catch (COMException)   // another program holds the clipboard open
+        {
+            Status.End(Texts.Say(Phrase.CopyFailed));
+        }
+    }
+
+    private void OpenFileWithDialog()
+    {
+        var dialog = new OpenFileDialog { Title = Texts.Say(Phrase.OpenTitle), Filter = Texts.Say(Phrase.OpenFilter) };
+        if (dialog.ShowDialog() == true) _ = OpenFileAsync(dialog.FileName);
+    }
+
+    private void SaveWithDialog()
+    {
+        string name = string.Concat(CurrentLog.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c));
+        var dialog = new SaveFileDialog
+        {
+            Title = Texts.Say(Phrase.SaveTitle), Filter = Texts.Say(Phrase.SaveFilter), FileName = name, AddExtension = true, OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog() == true) _ = SaveAsync(dialog.FileName);
+    }
+
+    private void OnSearchKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && SearchBox.Text.Length > 0)
+        {
+            SearchBox.Clear();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Down && List.Items.Count > 0)
+        {
+            if (List.SelectedIndex < 0) List.SelectedIndex = 0;
+            (List.ItemContainerGenerator.ContainerFromIndex(List.SelectedIndex) as ListBoxItem)?.Focus();
+            e.Handled = true;
+        }
+    }
+
+    // Esc stops a read or save that is running
+    private void OnPageKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || StopButton.Visibility != Visibility.Visible) return;
+        Stop();
+        e.Handled = true;
+    }
+
+    /// <summary>One line of the list. Its text is what a screen reader says for the line.</summary>
+    private sealed class EventRow(EventEntry entry, string level, Brush levelBrush)
+    {
+        public EventEntry Entry { get; } = entry;
+        public string Level { get; } = level;
+        public Brush LevelBrush { get; } = levelBrush;
+        public string Time => Entry.Time.LocalDateTime.ToString("G", CultureInfo.CurrentCulture);
+        public string Source => Entry.Source;
+        public string Id => Entry.Id.ToString(CultureInfo.CurrentCulture);
+        public string FirstLine { get; } = FirstLineOf(entry.Message);
+
+        public override string ToString() => $"{Level}, {Time}, {Source}, {Texts.Say(Phrase.ColEventId)} {Id}: {FirstLine}";
+
+        private static string FirstLineOf(string message)
+        {
+            int cut = message.IndexOfAny(['\r', '\n']);
+            string line = cut < 0 ? message : message[..cut];
+            return line.Length > 300 ? line[..300] : line;
+        }
+    }
+
+    private sealed class LogChoice(string name, string text, EventSource source)
+    {
+        public string Name { get; } = name;
+        public string Text { get; } = text;
+        public EventSource Source { get; } = source;
+        public override string ToString() => Text;
+    }
+
+    private sealed class TimeChoice(Phrase phrase, TimeSpan? span)
+    {
+        public string Text { get; } = Texts.Say(phrase);
+        public TimeSpan? Span { get; } = span;
+        public override string ToString() => Text;
+    }
+}

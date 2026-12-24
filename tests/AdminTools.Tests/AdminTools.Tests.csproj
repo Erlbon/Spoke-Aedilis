@@ -1,10 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Tests for the engine: made-up services and events, plus read-only reads of this PC's own services and System log.
-       Nothing here changes a service or shows a window. -->
+  <!-- Tests for the engine (made-up services and events, plus read-only reads of this PC's own services and System log) and for the
+       two pages (made-up data, controls built and laid out in memory, never put in a window). Nothing here changes a service,
+       shows a window or touches the clipboard. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,10 +17,12 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="System.IO" />   <!-- UseWPF takes it out of the implicit ones, as Path would clash with a WPF shape -->
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AdminTools.Engine\AdminTools.Engine.csproj" />
+    <ProjectReference Include="..\..\src\AdminTools.Pages\AdminTools.Pages.csproj" />
   </ItemGroup>
 
 </Project>

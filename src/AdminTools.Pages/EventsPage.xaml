@@ -1,0 +1,150 @@
+<UserControl x:Class="AdminTools.Pages.EventsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="clr-namespace:AdminTools.Pages"
+             xmlns:look="clr-namespace:AdminTools.Pages.Look"
+             FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
+             Background="{DynamicResource SettingsWindowBackground}"
+             AutomationProperties.Name="{pages:Say Events}">
+    <!-- The Events page. It reads a log of this PC, or a saved .evtx file, newest first, a page at a time, and can save what it
+         shows. It never clears or changes a log. Colours, buttons and inputs are Roda's (Look/). -->
+    <Grid Margin="14,10,14,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Style="{DynamicResource PageHeading}" Text="{pages:Say Events}" Margin="0,0,0,4" />
+            <StackPanel Style="{DynamicResource DoubleRule}"><Border /><Border Margin="0,1,0,0" /></StackPanel>
+        </StackPanel>
+
+        <WrapPanel x:Name="Filters" Grid.Row="1">
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
+                <TextBlock Text="{pages:Say LogLabel}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="LogBox" Style="{DynamicResource RodaComboBox}" Width="290" TextSearch.TextPath="Text"
+                          AutomationProperties.Name="{pages:Say LogLabel}" />
+                <Button x:Name="OpenFileButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenFile}" Padding="12,3" Margin="8,0,0,0" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
+                <TextBlock Text="{pages:Say Time}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="TimeBox" Style="{DynamicResource RodaComboBox}" Width="150" AutomationProperties.Name="{pages:Say Time}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6" ToolTip="{pages:Say LevelsTip}">
+                <TextBlock Text="{pages:Say Level}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ToggleButton x:Name="CriticalToggle" Style="{DynamicResource RodaToggle}" Content="{pages:Say LevelCritical}" Padding="10,3" />
+                <ToggleButton x:Name="ErrorToggle" Style="{DynamicResource RodaToggle}" Content="{pages:Say LevelError}" Padding="10,3" Margin="4,0,0,0" />
+                <ToggleButton x:Name="WarningToggle" Style="{DynamicResource RodaToggle}" Content="{pages:Say LevelWarning}" Padding="10,3" Margin="4,0,0,0" />
+                <ToggleButton x:Name="InformationToggle" Style="{DynamicResource RodaToggle}" Content="{pages:Say LevelInformation}" Padding="10,3" Margin="4,0,0,0" />
+                <ToggleButton x:Name="VerboseToggle" Style="{DynamicResource RodaToggle}" Content="{pages:Say LevelVerbose}" Padding="10,3" Margin="4,0,0,0" />
+            </StackPanel>
+        </WrapPanel>
+
+        <DockPanel Grid.Row="2" Margin="0,0,0,8">
+            <StackPanel x:Name="Actions" DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="RefreshButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Refresh}" ToolTip="{pages:Say RefreshTip}"
+                        Command="NavigationCommands.Refresh" Padding="12,3" Margin="8,0,0,0" />
+                <Button x:Name="CopyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Copy}" ToolTip="{pages:Say CopyTip}"
+                        Command="ApplicationCommands.Copy" Padding="12,3" Margin="8,0,0,0" />
+                <Button x:Name="SaveButton" Style="{DynamicResource RodaButton}" Content="{pages:Say SaveAs}" Command="ApplicationCommands.SaveAs" Padding="12,3" Margin="8,0,0,0" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{pages:Say Search}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="SearchBox" Style="{DynamicResource RodaTextBox}" Width="320" AutomationProperties.Name="{pages:Say SearchEvents}" />
+            </StackPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="3">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="2*" MinHeight="120" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" MinHeight="110" />
+            </Grid.RowDefinitions>
+
+            <look:CutBorder Style="{DynamicResource Pane}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
+                        <Grid Margin="9,0,26,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="100" />
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="200" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{pages:Say Level}" Style="{DynamicResource Muted}" />
+                            <TextBlock Grid.Column="1" Text="{pages:Say Time}" Style="{DynamicResource Muted}" />
+                            <TextBlock Grid.Column="2" Text="{pages:Say ColSource}" Style="{DynamicResource Muted}" />
+                            <TextBlock Grid.Column="3" Text="{pages:Say ColEventId}" Style="{DynamicResource Muted}" />
+                            <TextBlock Grid.Column="4" Text="{pages:Say ColMessage}" Style="{DynamicResource Muted}" />
+                        </Grid>
+                        <StackPanel Style="{DynamicResource DoubleRule}" Margin="8,0"><Border /><Border Margin="0,1,0,0" /></StackPanel>
+                    </StackPanel>
+                    <Button x:Name="OlderButton" DockPanel.Dock="Bottom" Style="{DynamicResource RodaButton}" Content="{pages:Say ShowOlder}"
+                            HorizontalAlignment="Left" Padding="12,3" Margin="10,6,0,8" IsEnabled="False" />
+                    <Grid>
+                        <ListBox x:Name="List" Style="{DynamicResource RowList}" ItemContainerStyle="{DynamicResource Row}"
+                                 ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="{pages:Say Events}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="100" />
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="200" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Level}" Foreground="{Binding LevelBrush}" FontFamily="{DynamicResource HeadingFont}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Time}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Source}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Id}" />
+                                        <TextBlock Grid.Column="4" Text="{Binding FirstLine}" TextTrimming="CharacterEllipsis" Style="{DynamicResource Muted}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="Notice" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" VerticalAlignment="Top" Visibility="Collapsed" />
+                    </Grid>
+                </DockPanel>
+            </look:CutBorder>
+
+            <GridSplitter Grid.Row="1" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="Transparent" ShowsPreview="False"
+                          ResizeBehavior="PreviousAndNext" />
+
+            <look:CutBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
+                <Grid>
+                    <TextBlock x:Name="PickHint" Text="{pages:Say PickEvent}" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" />
+                    <DockPanel x:Name="Details" Margin="14,8,14,10" Visibility="Collapsed">
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Margin="0,0,22,2"><Run Text="{pages:Say Level}" Foreground="{DynamicResource RodaBarMuted}" /><Run Text=": " /><Run x:Name="FactLevel" /></TextBlock>
+                            <TextBlock Margin="0,0,22,2"><Run Text="{pages:Say Time}" Foreground="{DynamicResource RodaBarMuted}" /><Run Text=": " /><Run x:Name="FactTime" /></TextBlock>
+                            <TextBlock Margin="0,0,22,2"><Run Text="{pages:Say ColSource}" Foreground="{DynamicResource RodaBarMuted}" /><Run Text=": " /><Run x:Name="FactSource" /></TextBlock>
+                            <TextBlock Margin="0,0,22,2"><Run Text="{pages:Say ColEventId}" Foreground="{DynamicResource RodaBarMuted}" /><Run Text=": " /><Run x:Name="FactId" /></TextBlock>
+                            <TextBlock Margin="0,0,22,2"><Run Text="{pages:Say LogLabel}" Foreground="{DynamicResource RodaBarMuted}" /><Run Text=": " /><Run x:Name="FactLog" /></TextBlock>
+                            <TextBlock Margin="0,0,22,2"><Run Text="{pages:Say Computer}" Foreground="{DynamicResource RodaBarMuted}" /><Run Text=": " /><Run x:Name="FactComputer" /></TextBlock>
+                        </WrapPanel>
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button x:Name="GeneralButton" Style="{DynamicResource RodaSegment}" Content="{pages:Say General}" Padding="12,3" />
+                            <Button x:Name="XmlButton" Style="{DynamicResource RodaSegment}" Content="{pages:Say DetailsTab}" Padding="12,3" Margin="4,0,0,0" />
+                        </StackPanel>
+                        <Grid>
+                            <TextBox x:Name="MessageBox" Style="{DynamicResource ReadOnlyText}" AutomationProperties.Name="{pages:Say ColMessage}" />
+                            <TextBox x:Name="XmlBox" Style="{DynamicResource ReadOnlyText}" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap"
+                                     HorizontalScrollBarVisibility="Auto" Visibility="Collapsed" AutomationProperties.Name="{pages:Say DetailsTab}" />
+                        </Grid>
+                    </DockPanel>
+                </Grid>
+            </look:CutBorder>
+        </Grid>
+
+        <DockPanel Grid.Row="4" Margin="2,10,0,0">
+            <Button x:Name="StopButton" DockPanel.Dock="Right" Style="{DynamicResource RodaButton}" Content="{pages:Say Stop}" Padding="14,3"
+                    VerticalAlignment="Top" Visibility="Collapsed" />
+            <look:WaitLine x:Name="Status" />
+        </DockPanel>
+    </Grid>
+</UserControl>

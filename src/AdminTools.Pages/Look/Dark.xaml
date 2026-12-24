@@ -1,0 +1,33 @@
+<!-- Dark, with the keys and values of Roda's base theme file (src/Roda/Themes/Default.xaml, read 24 Dec 2026), only the keys this
+     Spoke's controls use. PaneLine and LevelWarn are this Spoke's own. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="SettingsWindowBackground" Color="#FF12171F" />
+    <SolidColorBrush x:Key="SettingsContentBackground" Color="#FF171C27" />
+    <!-- the square where two scroll bars meet is drawn in this system colour -->
+    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#FF171C27" />
+    <SolidColorBrush x:Key="SettingsTextBoxBackground" Color="#FF12171F" />
+    <SolidColorBrush x:Key="RodaBarText" Color="#FFD8DDE6" />
+    <SolidColorBrush x:Key="RodaBarMuted" Color="#FF8A93A5" />
+    <SolidColorBrush x:Key="RodaBarLine" Color="#FF313B4F" />
+    <SolidColorBrush x:Key="RodaBarHover" Color="#FF26304A" />
+    <SolidColorBrush x:Key="RodaBarHoverLine" Color="#FF56627C" />
+    <SolidColorBrush x:Key="RodaBarAmber" Color="#FFE8A33D" />
+    <SolidColorBrush x:Key="RodaAccent" Color="#FFE8A33D" />
+    <SolidColorBrush x:Key="RodaBarBatteryLow" Color="#FFE5645A" />
+    <SolidColorBrush x:Key="RodaBarBack" Color="#FF12171F" />
+    <SolidColorBrush x:Key="RodaBarRise" Color="#FF1E2535" />
+    <SolidColorBrush x:Key="RodaBarActive" Color="#FF2A3448" />
+    <LinearGradientBrush x:Key="MenuHeaderButtonRaised" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF36415C" Offset="0" />
+        <GradientStop Color="#FF29334C" Offset="0.5" />
+        <GradientStop Color="#FF1F2739" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="MenuHeaderButtonSunken" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF1B2232" Offset="0" />
+        <GradientStop Color="#FF252E42" Offset="0.35" />
+        <GradientStop Color="#FF2E3850" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="PaneLine" Color="#FF313B4F" />
+    <SolidColorBrush x:Key="LevelWarn" Color="#FFD9A441" />
+</ResourceDictionary>

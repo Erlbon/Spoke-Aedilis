@@ -1,0 +1,42 @@
+<!-- Metal Light, with the keys and values of Roda's own theme file (src/Roda/Themes/Metal Light.xaml, read 24 Dec 2026), only the
+     keys this Spoke's controls use. PaneLine and LevelWarn are this Spoke's own. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="SettingsWindowBackground" Color="#FFD9DCE1" />
+    <SolidColorBrush x:Key="SettingsContentBackground" Color="#FFF0F1F3" />
+    <!-- the square where two scroll bars meet is drawn in this system colour -->
+    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#FFF0F1F3" />
+    <SolidColorBrush x:Key="SettingsTextBoxBackground" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="RodaBarText" Color="#FF1D2330" />
+    <SolidColorBrush x:Key="RodaBarMuted" Color="#FF5A616C" />
+    <SolidColorBrush x:Key="RodaBarLine" Color="#FF8E949C" />
+    <SolidColorBrush x:Key="RodaBarHover" Color="#FFEEF0F3" />
+    <SolidColorBrush x:Key="RodaBarHoverLine" Color="#FF7D848E" />
+    <SolidColorBrush x:Key="RodaBarAmber" Color="#FF3C5F86" />
+    <SolidColorBrush x:Key="RodaAccent" Color="#FF3C5F86" />
+    <SolidColorBrush x:Key="RodaBarBatteryLow" Color="#FFB3382C" />
+    <LinearGradientBrush x:Key="RodaBarBack" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFE2E4E8" Offset="0" />
+        <GradientStop Color="#FFCFD2D7" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="RodaBarRise" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFF2F3F5" Offset="0" />
+        <GradientStop Color="#FFD3D6DB" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="RodaBarActive" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFC9D3DF" Offset="0" />
+        <GradientStop Color="#FFB7C4D3" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="MenuHeaderButtonRaised" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFFFFFF" Offset="0" />
+        <GradientStop Color="#FFF0F1F3" Offset="0.45" />
+        <GradientStop Color="#FFCDD1D7" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="MenuHeaderButtonSunken" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF9FAFC2" Offset="0" />
+        <GradientStop Color="#FFB2C0D0" Offset="0.35" />
+        <GradientStop Color="#FFC6D1DD" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="PaneLine" Color="#FFC3C7CD" />
+    <SolidColorBrush x:Key="LevelWarn" Color="#FF8A6410" />
+</ResourceDictionary>
