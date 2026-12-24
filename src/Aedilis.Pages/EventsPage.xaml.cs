@@ -12,15 +12,18 @@ using System.Windows.Media;
 using System.Xml;
 using System.Xml.Linq;
 using Aedilis.Engine.Events;
+using Aedilis.Engine.Rights;
 using Microsoft.Win32;
 
 namespace Aedilis.Pages;
 
 /// <summary>The Events page: a log of this PC, or a saved .evtx file, newest first, a page at a time, narrowed by level, time and
-/// words. It can save what it shows. It never clears or changes a log.</summary>
+/// words. It can save what it shows. It never clears or changes a log. A log that Windows keeps from a plain user (Security) is read
+/// from a copy of its last 7 days that Windows' own PowerShell makes after one question (<see cref="RightsScripts.CopyLog"/>).</summary>
 public partial class EventsPage : UserControl, IDisposable
 {
     private const int PageSize = 200;
+    private const int CopyDays = 7;
     private static readonly string[] WindowsLogs = ["Application", "Security", "Setup", "System"];
 
     private readonly Func<EventSource, EventFilter, IEventPages> _open;
@@ -33,8 +36,10 @@ public partial class EventsPage : UserControl, IDisposable
     private CancellationTokenSource _cancel = new();
     private IEventPages? _pages;
     private string? _message;      // what the status line says in place of the count: a problem, or what was saved
-    private bool _needsRights, _fillingLogs, _busy, _saving, _stopped;
+    private bool _needsRights, _fillingLogs, _busy, _saving, _asking, _stopped;
     private int _readSoFar;
+    private string? _copyFile, _copyOf;   // the copy of a log that needed rights, and the name of that log
+    private DateTime _copyTime;
 
     /// <param name="dark">Roda's Dark look; Metal Light when false.</param>
     /// <param name="open">How a log is opened for reading: Windows' own unless a test or a picture gives made-up events.</param>
@@ -72,14 +77,37 @@ public partial class EventsPage : UserControl, IDisposable
         PreviewKeyDown += OnPageKey;
         OlderButton.Click += async (_, _) => await ReadOlderAsync();
         OpenFileButton.Click += (_, _) => OpenFileWithDialog();
+        OpenToolButton.Click += (_, _) => OpenTool(WindowsTools.EventViewer);
+        AskRightsButton.Click += async (_, _) => await AskForRightsAsync();
+        BackButton.Content = Texts.Say(Phrase.BackTo, SystemLog);
+        BackButton.Click += (_, _) => LogBox.SelectedItem = _logs.First(l => l.Name == SystemLog && !l.Source.IsFile);
         StopButton.Click += (_, _) => Stop();
         GeneralButton.Click += (_, _) => PickGeneral(true);
         XmlButton.Click += (_, _) => PickGeneral(false);
         List.SelectionChanged += (_, _) => ShowDetails();
-        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await RestartAsync(), (_, e) => e.CanExecute = !_saving));
+        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await RefreshAsync(), (_, e) => e.CanExecute = !_saving && !_asking));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyPicked(), (_, e) => e.CanExecute = List.SelectedItem != null));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.SaveAs, (_, _) => SaveWithDialog(), (_, e) => e.CanExecute = !_busy && _pages != null));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusSearch()));
+    }
+
+    /// <summary>Runs a script with administrator rights and gives its exit code: Windows' own question and PowerShell, unless a test
+    /// gives made-up answers.</summary>
+    public Func<string, Task<int>> Elevate { get; set; } = Elevation.RunAsync;
+
+    /// <summary>Opens one of Windows' own tools.</summary>
+    public Action<string> OpenTool { get; set; } = WindowsTools.Open;
+
+    /// <summary>The folder for the copies of logs: one of this Spoke's own in the temp folder, so that nothing else is in it.</summary>
+    public string CopyFolder { get; set; } = DefaultCopyFolder;
+
+    public static string DefaultCopyFolder => Path.Combine(Path.GetTempPath(), "Spoke-Aedilis");
+
+    /// <summary>Deletes the copies of logs that an earlier run left behind because it was ended by force.</summary>
+    public static void DeleteLeftoverCopies(string folder)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (string file in Directory.EnumerateFiles(folder, "*.evtx")) TryDelete(file);
     }
 
     public void FocusSearch()
@@ -108,6 +136,45 @@ public partial class EventsPage : UserControl, IDisposable
     public Task RestartAsync(TimeSpan? delay = null) => Run(async cts =>
     {
         if (delay is { } wait) await Task.Delay(wait, cts.Token);
+        await ReadFirstAsync(cts);
+    });
+
+    /// <summary>Reads again. A log that is shown from a copy is copied again, which asks Windows again; any other is read as it is.</summary>
+    public Task RefreshAsync() => ShowingCopy ? AskForRightsAsync() : RestartAsync();
+
+    /// <summary>Asks Windows once for rights, has its PowerShell copy the last 7 days of the log into a file of this Spoke's own, and
+    /// shows that copy as the log. The copy is deleted when another log is shown, when the page is closed and when a newer copy is made.</summary>
+    public Task AskForRightsAsync() => Run(async cts =>
+    {
+        var log = CurrentLog;
+        string file = Path.Combine(CopyFolder, Guid.NewGuid().ToString("N") + ".evtx");
+        Directory.CreateDirectory(CopyFolder);
+        _message = null;
+        _asking = true;
+        UpdateEnabled();
+        BeginWait(Texts.Say(Phrase.WaitingForWindows), stoppable: false);
+        int code;
+        try
+        {
+            code = await Elevate(RightsScripts.CopyLog(log.Name, new EventFilter { From = DateTimeOffset.Now.AddDays(-CopyDays) }.ToXPath(), file));
+        }
+        finally
+        {
+            _asking = false;
+        }
+        var outcome = RightsOutcomes.Of(code);
+        if (outcome != RightsOutcome.Done)
+        {
+            _message = outcome == RightsOutcome.Cancelled
+                ? Texts.Say(Phrase.AnsweredNo)
+                : Texts.Say(Phrase.CouldNotCopyLog, log.Name, outcome == RightsOutcome.NoReason
+                    ? Texts.Say(Phrase.PowerShellNoReason)
+                    : $"{RightsOutcomes.WindowsMessage(code)} {Texts.Say(Phrase.WindowsError, code)}");
+            return;
+        }
+        ClearEvents();   // closes what was read from an older copy, so that it can be deleted
+        DeleteCopy();
+        (_copyFile, _copyOf, _copyTime) = (file, log.Name, DateTime.Now);
         await ReadFirstAsync(cts);
     });
 
@@ -144,13 +211,13 @@ public partial class EventsPage : UserControl, IDisposable
                 await Task.Run(() =>
                 {
                     File.Delete(file);   // Windows will not write over a file; the Save box already asked
-                    EventExport.SaveEvtx(log.Source, filter, file);
+                    EventExport.SaveEvtx(SourceOf(log), filter, file);
                 }, cts.Token);
                 _message = Texts.Say(filter.Text.Length > 0 ? Phrase.SavedToEvtx : Phrase.SavedTo, Path.GetFileName(file));
             }
             else
             {
-                var all = await Task.Run(() => ReadAll(log.Source, filter, cts.Token), cts.Token);
+                var all = await Task.Run(() => ReadAll(SourceOf(log), filter, cts.Token), cts.Token);
                 if (all == null)   // stopped: nothing is written
                 {
                     _message = Texts.Say(Phrase.StoppedSaving);
@@ -196,9 +263,35 @@ public partial class EventsPage : UserControl, IDisposable
     {
         _cancel.Cancel();
         _pages?.Dispose();
+        DeleteCopy();
     }
 
+    private const string SystemLog = "System";
+
     private LogChoice CurrentLog => (LogChoice)LogBox.SelectedItem;
+
+    private bool ShowingCopy => _copyFile != null && CurrentLog.Name == _copyOf;
+
+    // The copy stands in for the log it was made of; every other log is read as Windows has it.
+    private EventSource SourceOf(LogChoice log) => _copyFile != null && log.Name == _copyOf ? EventSource.File(_copyFile) : log.Source;
+
+    private void DeleteCopy()
+    {
+        if (_copyFile != null) TryDelete(_copyFile);
+        _copyFile = _copyOf = null;
+    }
+
+    // a file that is still open or held by a scanner stays until the next start deletes it
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
 
     // A new read or save cancels the one running and waits for it; one that was replaced while it waited does nothing.
     private async Task Run(Func<CancellationTokenSource, Task> work)
@@ -230,11 +323,12 @@ public partial class EventsPage : UserControl, IDisposable
     {
         ClearEvents();
         var log = CurrentLog;
+        if (log.Name != _copyOf) DeleteCopy();
         var filter = CurrentFilter();
         BeginWait(Texts.Say(Phrase.ReadingLog, log.Name));
         await Guarded(log, async () =>
         {
-            _pages = await Task.Run(() => _open(log.Source, filter), cts.Token);
+            _pages = await Task.Run(() => _open(SourceOf(log), filter), cts.Token);
             await ReadMoreAsync(cts);
         });
     }
@@ -303,9 +397,16 @@ public partial class EventsPage : UserControl, IDisposable
     private void Finish()
     {
         StopButton.Visibility = Visibility.Collapsed;
+        NoticeButtons.Visibility = _needsRights ? Visibility.Visible : Visibility.Collapsed;
+        CopyNote.Visibility = ShowingCopy ? Visibility.Visible : Visibility.Collapsed;
+        if (ShowingCopy) CopyNote.Text = Texts.Say(Phrase.CopyOfLog, CurrentLog.Name, _copyTime.ToString("t", CultureInfo.CurrentCulture));
         string status = "";
         Notice.Visibility = Visibility.Visible;
-        if (_needsRights) Notice.Text = Texts.Say(Phrase.NeedsRightsText, CurrentLog.Name);
+        if (_needsRights)
+        {
+            Notice.Text = Texts.Say(Phrase.NeedsRightsText, CurrentLog.Name);
+            status = _message ?? "";
+        }
         else if (_message == null && _items.Count == 0 && !_stopped) Notice.Text = Texts.Say(Phrase.NoEvents);
         else
         {
@@ -318,8 +419,10 @@ public partial class EventsPage : UserControl, IDisposable
 
     private void UpdateEnabled()
     {
-        Filters.IsEnabled = !_saving;
-        SearchBox.IsEnabled = !_saving;
+        Filters.IsEnabled = !_saving && !_asking;
+        SearchBox.IsEnabled = !_saving && !_asking;
+        AskRightsButton.IsEnabled = !_asking;
+        BackButton.IsEnabled = !_asking;
         OlderButton.IsEnabled = !_busy && _pages is { Finished: false };
         CommandManager.InvalidateRequerySuggested();
     }
@@ -513,6 +616,10 @@ public partial class EventsPage : UserControl, IDisposable
         public string Name { get; } = name;
         public string Text { get; } = text;
         public EventSource Source { get; } = source;
+
+        /// <summary>The shield beside a log that Windows keeps from a plain user: it asks for rights when it is opened.</summary>
+        public Visibility Shield { get; } = name == "Security" && !source.IsFile ? Visibility.Visible : Visibility.Collapsed;
+
         public override string ToString() => Text;
     }
 

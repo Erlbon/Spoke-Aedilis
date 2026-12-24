@@ -1,8 +1,10 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
 using System.Xml.Linq;
 using Aedilis.Engine.Events;
+using Aedilis.Engine.Rights;
 using Aedilis.Pages;
 
 namespace Aedilis.Tests;
@@ -271,14 +273,242 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.Equal("<Event>" + Environment.NewLine + "  <System />" + Environment.NewLine + "</Event>", EventsPage.Indented("<Event><System/></Event>"));
     }
 
+    // ---- a log that needs rights: one question to Windows, then a copy of its last 7 days ----
+
+    private static void Choose(EventsPage page, string log) =>
+        page.LogBox.SelectedIndex = page.LogBox.Items.Cast<object>().ToList().FindIndex(item => item.ToString()!.StartsWith(log));
+
+    /// <summary>What a copy script was given: the log, the query and the file, in the order the script holds them (base64 between quotes).</summary>
+    private static string[] DataIn(string script) =>
+        Regex.Matches(script, @"\(& \$d '([^']*)'\)").Select(m => Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value))).ToArray();
+
+    /// <summary>Windows' PowerShell, made up: it writes the copy file the script names, as Windows would, and answers with the exit codes given.</summary>
+    private sealed class MadeUpCopier(params int[] answers)
+    {
+        public List<string[]> Asked { get; } = [];
+
+        public Task<int> Ask(string script)
+        {
+            var data = DataIn(script);
+            Asked.Add(data);
+            int code = answers[Math.Min(Asked.Count - 1, answers.Length - 1)];
+            if (code == 0) File.WriteAllText(data[2], "a copy");
+            return Task.FromResult(code);
+        }
+    }
+
+    private static async Task<(EventsPage Page, FakeLog Log, MadeUpCopier Windows, string Folder)> SecurityPage(params int[] answers)
+    {
+        Texts.Language = "en";
+        var log = FakeLog.Of(10);
+        log.NeedsRightsFor = "Security";
+        var windows = new MadeUpCopier(answers);
+        string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        var page = Page(log);
+        page.CopyFolder = folder;
+        page.Elevate = windows.Ask;
+        await page.LoadAsync();
+        Choose(page, "Security");
+        await page.SettledAsync();
+        return (page, log, windows, folder);
+    }
+
+    [Fact]
+    public Task Nothing_is_asked_until_the_button_is_clicked_and_then_the_log_is_read_from_a_copy_of_its_last_7_days() => UiThread.Run(async () =>
+    {
+        var (page, log, windows, folder) = await SecurityPage(0);
+        try
+        {
+            Assert.Equal(Visibility.Visible, page.NoticeButtons.Visibility);
+            Assert.Equal(Texts.Say(Phrase.BackTo, "System"), page.BackButton.Content);
+            Assert.Empty(windows.Asked);
+
+            await Click(page, page.AskRightsButton);
+
+            var data = Assert.Single(windows.Asked);
+            Assert.Equal("Security", data[0]);
+            Assert.Contains("@SystemTime>='", data[1]);
+            Assert.Equal(folder, Path.GetDirectoryName(data[2]));
+            Assert.Equal(".evtx", Path.GetExtension(data[2]));
+            Assert.Equal(EventSource.File(data[2]), log.Opened.Last().Source);
+            Assert.NotEmpty(page.Shown);
+            Assert.Equal(Visibility.Collapsed, page.Notice.Visibility);
+            Assert.Equal(Visibility.Collapsed, page.NoticeButtons.Visibility);
+            Assert.Equal(Visibility.Visible, page.CopyNote.Visibility);
+            Assert.StartsWith("The last 7 days of the Security log", page.CopyNote.Text);
+        }
+        finally
+        {
+            page.Dispose();
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    });
+
+    [Fact]
+    public Task Refresh_asks_again_and_a_newer_copy_replaces_the_old_one_but_a_new_filter_does_not_ask() => UiThread.Run(async () =>
+    {
+        var (page, _, windows, folder) = await SecurityPage(0);
+        try
+        {
+            await Click(page, page.AskRightsButton);
+            string first = windows.Asked[0][2];
+            Assert.True(File.Exists(first));
+
+            page.ErrorToggle.IsChecked = true;
+            await page.SettledAsync();
+            Assert.Single(windows.Asked);
+
+            NavigationCommands.Refresh.Execute(null, page);
+            await page.SettledAsync();
+
+            Assert.Equal(2, windows.Asked.Count);
+            string second = windows.Asked[1][2];
+            Assert.NotEqual(first, second);
+            Assert.False(File.Exists(first));
+            Assert.True(File.Exists(second));
+        }
+        finally
+        {
+            page.Dispose();
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    });
+
+    [Fact]
+    public Task The_copy_is_deleted_when_another_log_is_shown_and_when_the_page_is_closed() => UiThread.Run(async () =>
+    {
+        var (page, _, windows, folder) = await SecurityPage(0, 0);
+        try
+        {
+            await Click(page, page.AskRightsButton);
+            string copyFile = windows.Asked[0][2];
+            Assert.True(File.Exists(copyFile));
+
+            Choose(page, "System");
+            await page.SettledAsync();
+            Assert.False(File.Exists(copyFile));
+            Assert.Equal(Visibility.Collapsed, page.CopyNote.Visibility);
+
+            Choose(page, "Security");
+            await page.SettledAsync();
+            await Click(page, page.AskRightsButton);
+            string again = windows.Asked[1][2];
+            Assert.True(File.Exists(again));
+
+            page.Dispose();
+            Assert.False(File.Exists(again));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    });
+
+    [Fact]
+    public Task Back_goes_to_the_System_log_without_asking_anything() => UiThread.Run(async () =>
+    {
+        var (page, _, windows, folder) = await SecurityPage(0);
+        try
+        {
+            await Click(page, page.BackButton);
+
+            Assert.StartsWith("System", page.LogBox.SelectedItem.ToString());
+            Assert.NotEmpty(page.Shown);
+            Assert.Equal(Visibility.Collapsed, page.NoticeButtons.Visibility);
+            Assert.Empty(windows.Asked);
+        }
+        finally
+        {
+            page.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Answering_No_keeps_the_notice_with_its_buttons_and_says_nothing_was_changed() => UiThread.Run(async () =>
+    {
+        var (page, _, windows, folder) = await SecurityPage(Elevation.Cancelled);
+        try
+        {
+            await Click(page, page.AskRightsButton);
+
+            Assert.Single(windows.Asked);
+            Assert.Equal(Texts.Say(Phrase.AnsweredNo), page.Status.Text);
+            Assert.Equal(Visibility.Visible, page.Notice.Visibility);
+            Assert.Equal(Visibility.Visible, page.NoticeButtons.Visibility);
+            Assert.Empty(page.Shown);
+            Assert.False(Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any());
+        }
+        finally
+        {
+            page.Dispose();
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    });
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(1722)]
+    public Task A_copy_Windows_would_not_make_says_Windows_own_words_with_the_number_and_the_notice_stays(int code) => UiThread.Run(async () =>
+    {
+        var (page, _, _, folder) = await SecurityPage(code);
+        try
+        {
+            await Click(page, page.AskRightsButton);
+
+            Assert.Equal(Texts.Say(Phrase.CouldNotCopyLog, "Security", $"{RightsOutcomes.WindowsMessage(code)} {Texts.Say(Phrase.WindowsError, code)}"), page.Status.Text);
+            Assert.Equal(Visibility.Visible, page.NoticeButtons.Visibility);
+            Assert.True(page.AskRightsButton.IsEnabled);
+        }
+        finally
+        {
+            page.Dispose();
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    });
+
+    [Fact]
+    public void Copies_an_earlier_run_left_behind_are_deleted_and_nothing_else_in_the_folder()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "left-behind.evtx"), "x");
+        File.WriteAllText(Path.Combine(folder, "other.txt"), "x");
+
+        EventsPage.DeleteLeftoverCopies(folder);
+
+        Assert.Equal(new[] { "other.txt" }, Directory.EnumerateFiles(folder).Select(Path.GetFileName));
+        EventsPage.DeleteLeftoverCopies(Path.Combine(folder, "no-such-folder"));
+        Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public Task The_button_for_Windows_own_Event_Viewer_opens_it() => UiThread.Run(async () =>
+    {
+        Texts.Language = "en";
+        string? opened = null;
+        using var page = Page(FakeLog.Of(3));
+        page.OpenTool = file => opened = file;
+        await page.LoadAsync();
+
+        PageActions.Click(page.OpenToolButton);
+
+        Assert.Equal("eventvwr.msc", opened);
+    });
+
     [Fact]
     public Task Every_button_box_and_list_has_a_name_for_a_screen_reader_in_both_languages() => UiThread.Run(async () =>
     {
         foreach (string language in new[] { "en", "nb" })
         {
             Texts.Language = language;
-            using var page = Page(FakeLog.Of(5));
+            var log = FakeLog.Of(5);
+            log.NeedsRightsFor = "Security";
+            using var page = Page(log);
             await page.LoadAsync();
+            Assert.Empty(PageActions.Unnamed(page));
+            Choose(page, "Security");
+            await page.SettledAsync();
+            Assert.Equal(Visibility.Visible, page.NoticeButtons.Visibility);
             Assert.Empty(PageActions.Unnamed(page));
         }
         Texts.Language = "en";

@@ -26,7 +26,16 @@
             <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
                 <TextBlock Text="{pages:Say LogLabel}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <ComboBox x:Name="LogBox" Style="{DynamicResource RodaComboBox}" Width="290" TextSearch.TextPath="Text"
-                          AutomationProperties.Name="{pages:Say LogLabel}" />
+                          AutomationProperties.Name="{pages:Say LogLabel}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Text}" />
+                                <look:Shield Visibility="{Binding Shield}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
                 <Button x:Name="OpenFileButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenFile}" Padding="12,3" Margin="8,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
@@ -50,6 +59,7 @@
                 <Button x:Name="CopyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Copy}" ToolTip="{pages:Say CopyTip}"
                         Command="ApplicationCommands.Copy" Padding="12,3" Margin="8,0,0,0" />
                 <Button x:Name="SaveButton" Style="{DynamicResource RodaButton}" Content="{pages:Say SaveAs}" Command="ApplicationCommands.SaveAs" Padding="12,3" Margin="8,0,0,0" />
+                <Button x:Name="OpenToolButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenWindowsEventViewer}" Padding="12,3" Margin="8,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="{pages:Say Search}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -66,6 +76,7 @@
 
             <look:CutBorder Style="{DynamicResource Pane}">
                 <DockPanel>
+                    <TextBlock x:Name="CopyNote" DockPanel.Dock="Top" Style="{DynamicResource Muted}" TextWrapping="Wrap" Margin="10,8,10,0" Visibility="Collapsed" />
                     <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
                         <Grid Margin="9,0,26,4">
                             <Grid.ColumnDefinitions>
@@ -107,7 +118,16 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                        <TextBlock x:Name="Notice" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" VerticalAlignment="Top" Visibility="Collapsed" />
+                        <StackPanel Margin="14" VerticalAlignment="Top">
+                            <TextBlock x:Name="Notice" Style="{DynamicResource Muted}" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <WrapPanel x:Name="NoticeButtons" Margin="0,10,0,0" Visibility="Collapsed">
+                                <Button x:Name="AskRightsButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4"
+                                        AutomationProperties.Name="{pages:Say AskForRights}">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say AskForRights}" /><look:Shield /></StackPanel>
+                                </Button>
+                                <Button x:Name="BackButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" />
+                            </WrapPanel>
+                        </StackPanel>
                     </Grid>
                 </DockPanel>
             </look:CutBorder>
