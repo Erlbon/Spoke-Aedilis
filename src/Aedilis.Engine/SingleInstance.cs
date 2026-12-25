@@ -4,7 +4,7 @@ using System.Security.Principal;
 
 namespace Aedilis.Engine;
 
-/// <summary>One window for each Windows session (card 4285 A): the first program to start holds a name; a second one hands the page
+/// <summary>One window for each Windows session and each kind of rights (card 4285 A): the first program to start holds a name; a second one hands the page
 /// it was asked for to the first, through a pipe that only the same user can use, and ends. The message is a page's name and nothing
 /// else; the first program reads it as a name and shows that page, or the default one for a name it does not know.
 /// A program started with administrator rights and one started without cannot use each other's pipe (Windows refuses it), so each
@@ -16,9 +16,13 @@ public sealed class SingleInstance : IDisposable
     private readonly CancellationTokenSource _stop = new();
 
     /// <param name="name">What the instances share: one name, one window.</param>
-    public SingleInstance(string name)
+    public SingleInstance(string name) : this(name, IsElevated)
     {
-        if (IsElevated) name += "-admin";
+    }
+
+    internal SingleInstance(string name, bool elevated)
+    {
+        name = Named(name, elevated);
         _mutex = new Mutex(true, @"Local\" + name, out bool created);
         IsFirst = created;
         _pipe = $"{name}-{Process.GetCurrentProcess().SessionId}";
@@ -27,7 +31,13 @@ public sealed class SingleInstance : IDisposable
     /// <summary>True when no other program holds the name: this one is the window.</summary>
     public bool IsFirst { get; }
 
-    private static bool IsElevated
+    internal string PipeName => _pipe;
+
+    /// <summary>The name for one kind of rights: a program with administrator rights has its own. The same name gives the window and
+    /// the folder for its temporary copies.</summary>
+    public static string Named(string name, bool elevated) => elevated ? name + "-admin" : name;
+
+    public static bool IsElevated
     {
         get
         {
@@ -69,7 +79,7 @@ public sealed class SingleInstance : IDisposable
             writer.WriteLine(message);
             return true;
         }
-        catch (Exception e) when (e is TimeoutException or IOException)
+        catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException)
         {
             return false;
         }

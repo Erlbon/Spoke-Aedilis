@@ -1,3 +1,6 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Windows.Automation;
 using Aedilis.Engine;
 using Aedilis.Engine.Services;
@@ -160,5 +163,43 @@ public class SingleInstanceTests
         using var alone = new SingleInstance(Name());
 
         Assert.False(alone.Send("events", waitMilliseconds: 200));
+    }
+
+    [Fact]
+    public void A_pipe_that_Windows_will_not_let_this_user_open_is_not_delivered_to_and_does_not_throw()
+    {
+        using var alone = new SingleInstance(Name());
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Deny));
+        using var refusing = NamedPipeServerStreamAcl.Create(alone.PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+            PipeOptions.None, 0, 0, security);
+
+        Assert.False(alone.Send("events", waitMilliseconds: 200));
+    }
+
+    [Fact]
+    public async Task A_program_with_administrator_rights_is_a_window_of_its_own_and_hears_only_its_own_messages()
+    {
+        string name = Name();
+        using var plain = new SingleInstance(name, elevated: false);
+        using var admin = new SingleInstance(name, elevated: true);
+        using var plainSecond = new SingleInstance(name, elevated: false);
+        using var adminSecond = new SingleInstance(name, elevated: true);
+        var heardByPlain = new List<string>();
+        var heardByAdmin = new TaskCompletionSource<string>();
+        var heardByPlainFirst = new TaskCompletionSource<string>();
+        plain.Listen(message => { lock (heardByPlain) heardByPlain.Add(message); heardByPlainFirst.TrySetResult(message); });
+        admin.Listen(message => heardByAdmin.TrySetResult(message));
+
+        Assert.True(plain.IsFirst);
+        Assert.True(admin.IsFirst);
+        Assert.False(plainSecond.IsFirst);
+        Assert.False(adminSecond.IsFirst);
+        Assert.True(adminSecond.Send("tasks"));
+
+        Assert.Equal("tasks", await heardByAdmin.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(plainSecond.Send("events"));
+        Assert.Equal("events", await heardByPlainFirst.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        lock (heardByPlain) Assert.Equal(new[] { "events" }, heardByPlain);
     }
 }
