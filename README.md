@@ -1,7 +1,7 @@
 # Spoke-Aedilis
 
-The administration tools of Windows, in one window with a strip of pages: **Services**, **Events**, **Tasks** and **Devices** are
-built; Registry opens Windows' own tool until its page is. A Spoke of
+The administration tools of Windows, in one window with a strip of pages: **Services**, **Events**, **Tasks**, **Devices** and
+**Registry** are built. A Spoke of
 [Roda](https://github.com/Erlbon/Roda). *Aedilis* is Latin for the aedile, the Roman official who kept the city's
 buildings, streets and markets in order. Like every Roda Spoke, it has a repository and a licence of its own: Apache 2.0.
 
@@ -39,6 +39,13 @@ administrator's name and password, a physical PC, Windows 10, a screen reader.
   With a problem or Disabled, with or without the devices that are not connected now (hidden by default, as in Device
   Manager); copy a device, save the list as `.csv`. It changes nothing yet: a button opens Windows' own Device Manager
   for that.
+- **Registry.** The five hives as a tree that reads a key only when it is opened, with the picked key's values (name,
+  type, data; numbers in hexadecimal and decimal, binary as hexadecimal bytes) and the picked value's whole data below;
+  go to a path (as Registry Editor writes it, or with HKLM, HKCU and the other short names); find key names, value names
+  and data from the picked key, or from every hive that holds its own data, in the background, with Stop, at most 1000
+  matches; a click on a match goes to it; copy path, name and value. It only reads. A key that Windows keeps closed to a
+  plain user is shown and says so when it is picked. The search leaves out binary data and `CurrentControlSet` (a link to
+  one of the ControlSets, which it visits anyway). A button opens Windows' own Registry Editor.
 - **The window.** One window for each Windows session. Roda's look (Metal Light or Dark, from Roda's settings) and
   words (English and Norwegian, from Roda's language). Every button, box and list has a name for a screen reader, tested
 in both languages; not tried with a real screen reader.

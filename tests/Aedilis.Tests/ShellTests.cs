@@ -20,7 +20,8 @@ public class ShellTests
         AedilisPage.Services => MadeServices(),
         AedilisPage.Events => MadeEvents(),
         AedilisPage.Tasks => new TasksPage(false, () => [TasksTests.Made("Backup")]),
-        _ => new DevicesPage(false, () => [DevicesTests.Made("Keyboard")]),
+        AedilisPage.Devices => new DevicesPage(false, () => [DevicesTests.Made("Keyboard")]),
+        _ => new RegistryPage(false, RegistryTests.MadeUp()),
     };
 
     [Fact]
@@ -52,24 +53,14 @@ public class ShellTests
         PageActions.Click(shell.DevicesTab);
         Assert.IsType<DevicesPage>(shell.Shown);
         Assert.Equal("sel", shell.DevicesTab.Tag);
+
+        PageActions.Click(shell.RegistryTab);
+        Assert.IsType<RegistryPage>(shell.Shown);
+        Assert.Equal("sel", shell.RegistryTab.Tag);
     });
 
     [Fact]
-    public Task The_tools_without_a_page_open_Windows_own_tool_and_leave_the_page_as_it_is() => UiThread.Run(async () =>
-    {
-        var opened = new List<string>();
-        using var shell = new ShellView(false, Made) { OpenTool = opened.Add };
-        await shell.ShowPageAsync(AedilisPage.Events);
-
-        PageActions.Click(shell.RegistryButton);
-
-        Assert.Equal(new[] { "regedit.exe" }, opened);
-        Assert.Equal(AedilisPage.Events, shell.Current);
-        Assert.IsType<EventsPage>(shell.Shown);
-    });
-
-    [Fact]
-    public Task Every_control_of_the_strip_has_a_name_in_both_languages_and_a_tool_says_that_it_opens_Windows_own() => UiThread.Run(async () =>
+    public Task Every_control_of_the_strip_has_a_name_in_both_languages() => UiThread.Run(async () =>
     {
         foreach (string language in new[] { "en", "nb" })
         {
@@ -78,8 +69,6 @@ public class ShellTests
             await shell.ShowPageAsync(AedilisPage.Services);
 
             Assert.Empty(PageActions.Unnamed(shell));
-            Assert.Equal(Texts.Say(Phrase.Registry), AutomationProperties.GetName(shell.RegistryButton));
-            Assert.Equal(Texts.Say(Phrase.OpensWindowsTool), AutomationProperties.GetHelpText(shell.RegistryButton));
             Assert.Equal(Texts.Say(Phrase.Selected), AutomationProperties.GetItemStatus(shell.ServicesTab));
         }
         Texts.Language = "en";
@@ -92,6 +81,7 @@ public class ShellTests
     [InlineData("EVENTS", AedilisPage.Events, null)]
     [InlineData("tasks", AedilisPage.Tasks, null)]
     [InlineData("devices", AedilisPage.Devices, null)]
+    [InlineData("registry", AedilisPage.Registry, null)]
     [InlineData("a-page-that-does-not-exist", AedilisPage.Services, null)]
     [InlineData("--settings settings.json events", AedilisPage.Events, "settings.json")]
     [InlineData("events --settings", AedilisPage.Events, null)]
@@ -107,6 +97,18 @@ public class ShellTests
     public void A_page_s_name_is_turned_back_into_the_page_by_the_program_that_gets_it()
     {
         foreach (var page in Enum.GetValues<AedilisPage>()) Assert.Equal(page, StartOptions.PageNamed(StartOptions.NameOf(page)));
+    }
+
+    [Theory]
+    [InlineData(WindowsTools.Services)]
+    [InlineData(WindowsTools.EventViewer)]
+    [InlineData(WindowsTools.TaskScheduler)]
+    [InlineData(WindowsTools.DeviceManager)]
+    [InlineData(WindowsTools.RegistryEditor)]
+    public void Windows_own_tools_are_started_from_where_Windows_keeps_them(string tool)
+    {
+        Assert.True(Path.IsPathFullyQualified(WindowsTools.PathOf(tool)));
+        Assert.True(File.Exists(WindowsTools.PathOf(tool)));
     }
 }
 

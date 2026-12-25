@@ -1,0 +1,133 @@
+using System.Globalization;
+using System.IO;
+using System.Security;
+using Microsoft.Win32;
+
+namespace Aedilis.Engine.RegistryData;
+
+/// <summary>One key below another. <see cref="HasChildren"/> tells whether the tree should offer to open it.</summary>
+public sealed record RegistryChild(string Name, bool HasChildren);
+
+/// <summary>One value of a key as the page shows it. <see cref="Data"/> is text: numbers as hexadecimal and decimal, a list of strings
+/// separated by spaces, binary as hexadecimal bytes (the first 4096; a longer value ends in an ellipsis). <see cref="NotSet"/> is the
+/// (Default) value of a key that has none.</summary>
+public sealed record RegistryValueEntry(string Name, RegistryValueKind Kind, string Data, bool NotSet = false)
+{
+    public const string DefaultName = "";
+
+    /// <summary>The name in Registry Editor's type column: REG_SZ and the others.</summary>
+    public string TypeName => Kind switch
+    {
+        RegistryValueKind.String => "REG_SZ",
+        RegistryValueKind.ExpandString => "REG_EXPAND_SZ",
+        RegistryValueKind.Binary => "REG_BINARY",
+        RegistryValueKind.DWord => "REG_DWORD",
+        RegistryValueKind.MultiString => "REG_MULTI_SZ",
+        RegistryValueKind.QWord => "REG_QWORD",
+        RegistryValueKind.None => "REG_NONE",
+        _ => "REG_" + (int)Kind,
+    };
+}
+
+/// <summary>The values of a key, or that Windows keeps the key closed to this program (<see cref="Refused"/>; Windows allows only the
+/// system, or only an administrator, to read some keys).</summary>
+public sealed record ValuesRead(IReadOnlyList<RegistryValueEntry> Values, bool Refused = false);
+
+/// <summary>Where the page reads the registry from: Windows' own, or made-up data in a test.</summary>
+public interface IRegistryView
+{
+    /// <summary>The keys directly below <paramref name="path"/>, by name; the hives for the empty path. A key that is closed to this program has none.</summary>
+    IReadOnlyList<RegistryChild> Children(string path);
+
+    ValuesRead Values(string path);
+}
+
+/// <summary>Reads the registry through <see cref="RegistryKey"/> with read access only. It needs no administrator rights and can change nothing.</summary>
+public sealed class RegistryReader : IRegistryView
+{
+    private const int MostBytesShown = 4096;
+
+    public IReadOnlyList<RegistryChild> Children(string path)
+    {
+        if (path.Length == 0) return RegistryPath.Hives.Select(h => new RegistryChild(h, true)).ToList();
+        try
+        {
+            using var key = Open(path);
+            if (key == null) return [];
+            return key.GetSubKeyNames().OrderBy(n => n, StringComparer.OrdinalIgnoreCase).Select(name => new RegistryChild(name, HasChildren(key, name))).ToList();
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return [];
+        }
+    }
+
+    public ValuesRead Values(string path)
+    {
+        try
+        {
+            using var key = Open(path);
+            if (key == null) return new ValuesRead([]);
+            var values = key.GetValueNames().Select(name => Read(key, name)).ToList();
+            if (!values.Any(v => v.Name == RegistryValueEntry.DefaultName)) values.Add(new RegistryValueEntry(RegistryValueEntry.DefaultName, RegistryValueKind.String, "", NotSet: true));
+            return new ValuesRead(values.OrderBy(v => v.Name, StringComparer.OrdinalIgnoreCase).ToList());
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException)
+        {
+            return new ValuesRead([], true);
+        }
+        catch (IOException)   // the key was deleted between listing and reading
+        {
+            return new ValuesRead([]);
+        }
+    }
+
+    private static bool HasChildren(RegistryKey parent, string name)
+    {
+        try
+        {
+            using var child = parent.OpenSubKey(name, false);
+            return child?.SubKeyCount > 0;
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return false;   // closed to this program: the page says so when the key is picked
+        }
+    }
+
+    private static RegistryKey? Open(string path)
+    {
+        int cut = path.IndexOf('\\');
+        string hive = cut < 0 ? path : path[..cut];
+        var root = RegistryKey.OpenBaseKey(hive switch
+        {
+            "HKEY_CLASSES_ROOT" => RegistryHive.ClassesRoot,
+            "HKEY_CURRENT_USER" => RegistryHive.CurrentUser,
+            "HKEY_LOCAL_MACHINE" => RegistryHive.LocalMachine,
+            "HKEY_USERS" => RegistryHive.Users,
+            _ => RegistryHive.CurrentConfig,
+        }, RegistryView.Default);
+        return cut < 0 ? root : root.OpenSubKey(path[(cut + 1)..], false);
+    }
+
+    private static RegistryValueEntry Read(RegistryKey key, string name)
+    {
+        var kind = key.GetValueKind(name);
+        object? value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        return new RegistryValueEntry(name, kind, value switch
+        {
+            string text => text,
+            int number => $"0x{number:x8} ({(uint)number})",
+            long number => $"0x{number:x16} ({(ulong)number})",
+            string[] lines => string.Join(" ", lines),
+            byte[] bytes => Hex(bytes),
+            _ => "",
+        });
+    }
+
+    private static string Hex(byte[] bytes)
+    {
+        string shown = string.Join(" ", bytes.Take(MostBytesShown).Select(b => b.ToString("x2", CultureInfo.InvariantCulture)));
+        return bytes.Length > MostBytesShown ? shown + " …" : shown;
+    }
+}

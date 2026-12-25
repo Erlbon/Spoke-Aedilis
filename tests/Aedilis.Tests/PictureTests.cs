@@ -32,6 +32,9 @@ public class PictureTests
             Keep(folder, $"events-copy-{look}", await EventsPicture(dark, "copy"));
             Keep(folder, $"tasks-{look}", await TasksPicture(dark));
             Keep(folder, $"devices-{look}", await DevicesPicture(dark));
+            Keep(folder, $"registry-{look}", await RegistryPicture(dark, "values"));
+            Keep(folder, $"registry-found-{look}", await RegistryPicture(dark, "found"));
+            Keep(folder, $"registry-closed-{look}", await RegistryPicture(dark, "closed"));
             Keep(folder, $"window-{look}", await WindowPicture(dark));
         }
         Texts.Language = "en";
@@ -129,6 +132,21 @@ public class PictureTests
         var page = new DevicesPage(dark, DevicesTests.Several);
         await page.LoadAsync();
         page.List.SelectedIndex = page.Shown.ToList().FindIndex(d => d.Problem == 28);
+        return await PageActions.Render(page, Width, Height);
+    }
+
+    private static async Task<BitmapSource> RegistryPicture(bool dark, string state)
+    {
+        var page = new RegistryPage(dark, RegistryTests.MadeUp());
+        await page.LoadAsync();
+        await page.GoToAsync(state == "closed" ? @"HKEY_LOCAL_MACHINE\SAM" : @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Tool");
+        if (state == "values") page.ValueList.SelectedIndex = 3;
+        if (state == "found")
+        {
+            page.FindBox.Text = "contoso";
+            await page.FindAsync();
+            page.ResultList.SelectedIndex = -1;
+        }
         return await PageActions.Render(page, Width, Height);
     }
 
