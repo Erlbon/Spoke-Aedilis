@@ -567,7 +567,7 @@ public class TasksTests
         process.WaitForExit();
         Assert.Equal(0, process.ExitCode);
 
-        var huge = FormOf() with { Arguments = Convert.ToBase64String(RandomNumberGenerator.GetBytes(1500)) };
+        var huge = FormOf() with { Arguments = Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000)) };
         Assert.Throws<RightsTooBigException>(() =>
             RightsScripts.CommandLine(RightsScripts.RegisterTask(@"\Tools\Nightly", TaskXml.Make(huge, Me, new DateTime(2026, 12, 25)), true, Me.Name, 3)));
     }

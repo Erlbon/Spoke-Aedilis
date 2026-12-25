@@ -438,14 +438,14 @@ public class ServicesPageTests
     public Task A_stop_that_needs_too_long_a_question_is_refused_before_Windows_is_asked() => UiThread.Run(async () =>
     {
         var all = new List<ServiceEntry> { Svc("Base", "Base service", ServiceState.Running) };
-        all.AddRange(Enumerable.Range(0, 80).Select(i => Svc($"A-dependent-service-with-a-long-name-{i:00}", $"Dependent {i:00}", ServiceState.Running, "", "Base")));
+        all.AddRange(Enumerable.Range(0, 320).Select(i => Svc($"A-dependent-service-with-a-long-name-{i:000}", $"Dependent {i:000}", ServiceState.Running, "", "Base")));
         var windows = new MadeUpWindows(0);
         var page = new ServicesPage(false, () => all) { Elevate = windows.Ask };
         await page.LoadAsync();
         Pick(page, "Base");
 
         PageActions.Click(page.StopButton);
-        Assert.Equal(Texts.Say(Phrase.StopAll, 81), Names(page.Strip.ShownButtons)[0]);
+        Assert.Equal(Texts.Say(Phrase.StopAll, 321), Names(page.Strip.ShownButtons)[0]);
         PageActions.Click(page.Strip.ShownButtons[0]);
         await page.Changed;
 
