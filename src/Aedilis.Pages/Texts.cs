@@ -65,7 +65,7 @@ public enum Phrase
     PermOwner, PermRule, PermAllow, PermDeny, PermInherited, PermNote, PermClosed, RegNeedsFolder, RegDeleteKeyQuestion, RegDeleteValueQuestion,
     RegImportQuestion, RegSavedIn, RegNothingToSave, RegTooBig, RegUnsupported, RegProtected, RegCouldNotSaveBackup, RegNeedName, RegNoBackslash,
     RegNameExists, RegBadData, RegNotChanged, RegValueSavedDone, RegKeyMadeDone, RegRenamedDone, RegDeletedDone, RegImportedDone, RegBackupIn,
-    RegRefusedGone, RegRefusedExists, RegNotRegFile, RegFileTooBig, RegCouldNotRead, RegFormKey, RegBadName,
+    RegRefusedGone, RegRefusedExists, RegNotRegFile, RegFileTooBig, RegCouldNotRead, RegFormKey, RegBadName, RegClosed, RegMixed, RegKeyRenamedDone,
     // the window that holds the pages
     AppTitle, ToolsHeading, ToolsStrip, Tasks, Devices, Registry,
 }
@@ -547,7 +547,7 @@ public static class Texts
         [Phrase.RegNoBackslash] = ("A key's name cannot hold a backslash.", "Navnet på en nøkkel kan ikke ha omvendt skråstrek."),
         [Phrase.RegNameExists] = ("{0} is there already.", "{0} finnes allerede."),
         [Phrase.RegBadData] = ("That is not {0} data.", "Det er ikke {0}-data."),
-        [Phrase.RegNotChanged] = ("The change was not made: {0}", "Endringen ble ikke gjort: {0}"),
+        [Phrase.RegNotChanged] = ("The change stopped with an error and may be only partly made: {0}", "Endringen stoppet med en feil og kan være bare delvis gjort: {0}"),
         [Phrase.RegValueSavedDone] = ("Saved {0} in {1}.", "Lagret {0} i {1}."),
         [Phrase.RegKeyMadeDone] = ("Made {0}.", "Lagde {0}."),
         [Phrase.RegRenamedDone] = ("Renamed {0} to {1}.", "Ga {0} nytt navn: {1}."),
@@ -560,6 +560,12 @@ public static class Texts
         [Phrase.RegFileTooBig] = ("{0} is larger than 1 MB. Use Windows' Registry Editor for it.", "{0} er større enn 1 MB. Bruk Windows' Registerredigering til den."),
         [Phrase.RegCouldNotRead] = ("Could not read {0}: {1}", "Kunne ikke lese {0}: {1}"),
         [Phrase.RegFormKey] = ("Key name", "Nøkkelnavn"),
+        [Phrase.RegClosed] = ("Windows keeps something in {0} closed to this program, so what a change would write over or delete cannot be counted and copied first. Use Windows' Registry Editor for this.",
+                              "Windows holder noe i {0} stengt for dette programmet, så det en endring ville skrive over eller slette kan ikke telles og kopieres først. Bruk Windows' Registerredigering til dette."),
+        [Phrase.RegMixed] = ("{0} changes HKEY_CURRENT_USER and other parts of the registry together. Windows may run a change that asks for rights as another account, whose HKEY_CURRENT_USER is not yours. Change them one at a time, or use Windows' Registry Editor.",
+                             "{0} endrer HKEY_CURRENT_USER og andre deler av registeret samtidig. Windows kan kjøre en endring som ber om rettigheter som en annen konto, med en annen HKEY_CURRENT_USER enn din. Endre dem hver for seg, eller bruk Windows' Registerredigering."),
+        [Phrase.RegKeyRenamedDone] = ("Renamed {0} to {1}. The new key has the permissions it inherits; Windows' Registry Editor sets others.",
+                                      "Ga {0} nytt navn: {1}. Den nye nøkkelen har tilgangene den arver; Windows' Registerredigering setter andre."),
         [Phrase.RegBadName] = ("{0} holds a name with a control character in it, which this page cannot pass on. Use Windows' Registry Editor for this.",
                                "{0} har et navn med et kontrolltegn i, som denne siden ikke kan gi videre. Bruk Windows' Registerredigering til dette."),
 

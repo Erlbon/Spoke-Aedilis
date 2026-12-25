@@ -31,6 +31,11 @@ internal sealed class FakeRegistry : IRegistryExact
 
     public bool KeyExists(string path) => _keys.ContainsKey(path);
 
+    /// <summary>Keys that Windows keeps closed to this program.</summary>
+    public HashSet<string> Closed { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool Readable(string path) => !Closed.Contains(path);
+
     public IReadOnlyList<RegValue> ValuesOf(string path) => _exact.TryGetValue(path, out var v) ? v : [];
 
     public IReadOnlyList<string> SubKeys(string path) => Children(path).Select(c => c.Name).ToList();
@@ -416,7 +421,43 @@ public class RegistryTests
         var odd = WithExact().Exact(OtherKey, new RegValue("res", 8, [1]));
         Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new DeleteKey(OtherKey)], odd).Problem);
         Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new SetValue(Tool, new RegValue("x", 8, [1]))], WithExact()).Problem);
-        Assert.Null(RegistryChange.Export(Tool, big));
+        Assert.Null(RegistryChange.Export(Tool, big, out var why));
+        Assert.Equal(PlanProblem.TooBig, why);
+    }
+
+    [Fact]
+    public void A_key_that_is_closed_to_the_program_or_holds_a_value_of_an_odd_shape_is_never_deleted_written_over_or_saved_from_a_copy_that_would_be_empty()
+    {
+        var closed = WithExact();
+        closed.Closed.Add(OtherKey + @"\Deeper");
+        Assert.Equal(PlanProblem.Unreadable, RegistryChange.Plan([new DeleteKey(OtherKey)], closed).Problem);
+        Assert.Equal(PlanProblem.Unreadable, RegistryChange.Plan([new SetValue(OtherKey + @"\Deeper", Dword("C", 4))], closed).Problem);
+        Assert.Null(RegistryChange.Export(OtherKey, closed, out var why));
+        Assert.Equal(PlanProblem.Unreadable, why);
+
+        var odd = WithExact().Exact(Tool, Str("Path", "x"), new RegValue("res", 8, []), new RegValue("short", RegValue.DWord, [1, 0]));
+        Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new DeleteValue(Tool, "res")], odd).Problem);   // its copy would be empty
+        Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new SetValue(Tool, Dword("short", 1))], odd).Problem);
+        Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new SetValue(Tool, new RegValue("x", RegValue.DWord, [1, 0]))], odd).Problem);
+    }
+
+    [Fact]
+    public void A_change_of_HKEY_CURRENT_USER_together_with_other_parts_is_left_to_Registry_Editor()
+    {
+        var now = WithExact().Key(@"HKEY_CURRENT_USER\Software\Contoso");
+        Assert.Equal(PlanProblem.MixedHome, RegistryChange.Plan([new CreateKey(@"HKEY_CURRENT_USER\Software\x"), new CreateKey(Tool + @"\x")], now).Problem);
+        Assert.Equal(PlanProblem.None, RegistryChange.Plan([new CreateKey(@"HKEY_CURRENT_USER\Software\x"), new CreateKey(@"HKEY_CURRENT_USER\Software\y")], now).Problem);
+    }
+
+    [Fact]
+    public void A_REGEDIT4_file_holds_ANSI_text_and_key_names_keep_their_spaces_and_a_dword_has_four_bytes()
+    {
+        var ops = RegFile.Parse("REGEDIT4\r\n[HKEY_CURRENT_USER\\Software\\a ]\r\n\"p\"=hex(2):25,50,41,54,48,25,e5,00\r\n\"n\"=\"\u00e5\"\r\n");
+
+        Assert.Equal(new CreateKey(@"HKEY_CURRENT_USER\Software\a "), ops[0]);
+        Assert.Equal(Encoding.Unicode.GetBytes("%PATH%\u00e5\0"), ops.OfType<SetValue>().First(o => o.Value.Name == "p").Value.Bytes);
+        Assert.Equal(new DeleteKey(@"HKEY_CURRENT_USER\Software\ x"), RegFile.Parse("REGEDIT4\r\n[-HKEY_CURRENT_USER\\Software\\ x]\r\n")[0]);
+        Assert.Equal(3, Assert.Throws<RegFileException>(() => RegFile.Parse("Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\x]\r\n\"v\"=hex(4):01,00\r\n")).Line);
     }
 
     [Fact]
@@ -439,7 +480,7 @@ public class RegistryTests
     [Fact]
     public void A_key_is_saved_as_a_reg_file_with_everything_below_it_in_order()
     {
-        var ops = RegFile.Parse(RegistryChange.Export(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", WithExact())!);
+        var ops = RegFile.Parse(RegistryChange.Export(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", WithExact(), out _)!);
 
         Assert.Equal([@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", OtherKey, OtherKey + @"\Deeper", Tool], ops.OfType<CreateKey>().Select(c => c.Key));
     }
@@ -807,6 +848,35 @@ public class RegistryTests
 
         Assert.Equal([OtherKey], new SpokeSettings(Path.Combine(e.Folder, "settings.json")).RegistryFavourites);
         Assert.Null(e.Page.FavouriteBox.SelectedItem);
+    });
+
+    [Fact]
+    public Task A_form_belongs_to_the_key_it_was_opened_for_and_closes_when_another_key_is_picked() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        e.Page.Settings.RegistryBackupFolder = e.Backups;
+        await e.Go(Tool, "Version");
+        PageActions.Click(e.Page.EditValueButton);
+        Assert.Equal(Visibility.Visible, e.Page.FormPane.Visibility);
+
+        await e.Page.GoToAsync(OtherKey);
+
+        Assert.Equal(Visibility.Collapsed, e.Page.FormPane.Visibility);
+        Assert.Empty(e.Elevated);
+    });
+
+    [Fact]
+    public Task A_favourite_whose_key_is_gone_stays_picked_so_that_it_can_be_removed() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        e.Page.Settings.RegistryFavourites = [@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Gone"];
+        await e.Go(Tool);
+        e.Page.FavouriteBox.SelectedItem = @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Gone";
+        await Until(() => e.Page.Status.Text.StartsWith("There is no key"));
+
+        Assert.True(e.Page.RemoveFavouriteButton.IsEnabled);
+        PageActions.Click(e.Page.RemoveFavouriteButton);
+        Assert.Empty(e.Page.Settings.RegistryFavourites);
     });
 
     [Fact]

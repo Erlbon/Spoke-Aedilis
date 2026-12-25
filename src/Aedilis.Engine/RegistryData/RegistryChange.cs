@@ -5,6 +5,9 @@ public interface IRegistryExact : IRegistryView
 {
     bool KeyExists(string path);
 
+    /// <summary>Whether this program may read the key (a key that is not there counts as readable).</summary>
+    bool Readable(string path);
+
     /// <summary>The owner and the permissions of a key, or null when Windows keeps them closed to this program.</summary>
     KeyPermissions? PermissionsOf(string path);
 
@@ -30,6 +33,10 @@ public enum PlanProblem
     UnsupportedName,
     /// <summary>A key right below a hive: deleting or copying it is left to Registry Editor.</summary>
     ProtectedKey,
+    /// <summary>A key that Windows keeps closed to this program: what is in it cannot be counted or copied first.</summary>
+    Unreadable,
+    /// <summary>One change in HKEY_CURRENT_USER and others elsewhere: the whole script would run with rights, and Windows may run it as another account.</summary>
+    MixedHome,
 }
 
 /// <summary>What a list of changes would do to the registry as it is now. <see cref="Hives"/> are the hives that it touches.</summary>
@@ -58,8 +65,13 @@ public static class RegistryChange
         var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int adds = 0, changes = 0, deletes = 0, items = 0;
         var problem = PlanProblem.None;
+        void Refuse(PlanProblem why)
+        {
+            if (problem == PlanProblem.None) problem = why;
+        }
 
-        bool Counted(string key, out int keys, out int vals, bool deleting)
+        // a key that Windows keeps closed to this program cannot be counted or copied first: the change is left to Registry Editor
+        bool Counted(string key, out int keys, out int vals)
         {
             keys = vals = 0;
             var open = new Stack<string>([key]);
@@ -67,9 +79,10 @@ public static class RegistryChange
             {
                 string at = open.Pop();
                 keys++;
+                if (!now.Readable(at)) Refuse(PlanProblem.Unreadable);
                 var held = now.ValuesOf(at);
                 vals += held.Count;
-                if (deleting && held.Any(v => !v.Supported)) problem = PlanProblem.UnsupportedType;
+                if (held.Any(v => !v.Supported)) Refuse(PlanProblem.UnsupportedType);
                 if (keys + vals > MostItems) return false;
                 foreach (string sub in now.SubKeys(at)) open.Push(RegistryPath.Child(at, sub));
             }
@@ -78,46 +91,59 @@ public static class RegistryChange
 
         foreach (var op in ops)
         {
-            if (Names(op).Any(HasControl)) problem = PlanProblem.UnsupportedName;
+            if (Names(op).Any(HasControl)) Refuse(PlanProblem.UnsupportedName);
             switch (op)
             {
                 case CreateKey c:
                     if (!now.KeyExists(c.Key) && made.Add(c.Key)) adds++;
                     break;
                 case SetValue s:
-                    if (!s.Value.Supported) problem = PlanProblem.UnsupportedType;
+                    if (!s.Value.Supported) Refuse(PlanProblem.UnsupportedType);
                     if (!now.KeyExists(s.Key))
                     {
                         if (made.Add(s.Key)) adds++;
                         adds++;
+                        break;
                     }
-                    else if (Of(s.Key).FirstOrDefault(v => v.Name.Equals(s.Value.Name, StringComparison.OrdinalIgnoreCase)) is not { } old) adds++;
-                    else if (!old.SameData(s.Value)) changes++;
+                    if (!now.Readable(s.Key)) Refuse(PlanProblem.Unreadable);
+                    if (Of(s.Key).FirstOrDefault(v => v.Name.Equals(s.Value.Name, StringComparison.OrdinalIgnoreCase)) is not { } old) adds++;
+                    else
+                    {
+                        if (!old.Supported) Refuse(PlanProblem.UnsupportedType);   // what is written over must go in the copy exactly
+                        if (!old.SameData(s.Value)) changes++;
+                    }
                     break;
                 case DeleteValue d:
-                    if (now.KeyExists(d.Key) && Of(d.Key).Any(v => v.Name.Equals(d.Name, StringComparison.OrdinalIgnoreCase))) deletes++;
+                    if (!now.KeyExists(d.Key)) break;
+                    if (!now.Readable(d.Key)) Refuse(PlanProblem.Unreadable);
+                    if (Of(d.Key).FirstOrDefault(v => v.Name.Equals(d.Name, StringComparison.OrdinalIgnoreCase)) is { } gone)
+                    {
+                        if (!gone.Supported) Refuse(PlanProblem.UnsupportedType);
+                        deletes++;
+                    }
                     break;
                 case DeleteKey k:
-                    if (Depth(k.Key) < 2) problem = PlanProblem.ProtectedKey;
+                    if (Depth(k.Key) < 2) Refuse(PlanProblem.ProtectedKey);
                     if (now.KeyExists(k.Key))
                     {
-                        if (!Counted(k.Key, out int keys, out int vals, true)) problem = problem == PlanProblem.None ? PlanProblem.TooBig : problem;
+                        if (!Counted(k.Key, out int keys, out int vals)) Refuse(PlanProblem.TooBig);
                         deletes += keys + vals;
                         items += keys + vals;
                     }
                     break;
                 case CopyKey p:
-                    if (Depth(p.Key) < 2 || Depth(p.To) < 2) problem = PlanProblem.ProtectedKey;
+                    if (Depth(p.Key) < 2 || Depth(p.To) < 2) Refuse(PlanProblem.ProtectedKey);
                     if (now.KeyExists(p.Key))
                     {
-                        if (!Counted(p.Key, out int keys, out int vals, true)) problem = problem == PlanProblem.None ? PlanProblem.TooBig : problem;
+                        if (!Counted(p.Key, out int keys, out int vals)) Refuse(PlanProblem.TooBig);
                         adds += keys + vals;
-                        items += keys + vals;
                     }
                     break;
             }
-            if (items > MostItems && problem == PlanProblem.None) problem = PlanProblem.TooBig;
+            if (items > MostItems) Refuse(PlanProblem.TooBig);
         }
+        // Windows' question may be answered with another account's: its HKEY_CURRENT_USER is not the one that was counted and copied
+        if (NeedsRights(ops) && ops.Any(o => InHome(o.Key))) Refuse(PlanProblem.MixedHome);
         var hives = ops.SelectMany(o => o is CopyKey c ? new[] { o.Key, c.To } : [o.Key]).Select(k => k.Split('\\')[0]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return new RegPlan(ops, adds, changes, deletes, hives, problem);
     }
@@ -161,9 +187,11 @@ public static class RegistryChange
         return keep.Count == 0 ? null : RegFile.Write(keep.Select(k => (k.Key, (IReadOnlyList<RegValue>)k.Value.Values.ToList())));
     }
 
-    /// <summary>The .reg text of a key with everything below it, or null when that is more than <see cref="MostItems"/> keys and values.</summary>
-    public static string? Export(string key, IRegistryExact now)
+    /// <summary>The .reg text of a key with everything below it, or null with the reason: more than <see cref="MostItems"/> keys and
+    /// values, a key closed to this program, or a value that cannot be written exactly (a file that left them out would look whole).</summary>
+    public static string? Export(string key, IRegistryExact now, out PlanProblem problem)
     {
+        problem = PlanProblem.None;
         var keys = new List<(string Key, IReadOnlyList<RegValue> Values)>();
         var open = new Stack<string>([key]);
         int items = 0;
@@ -173,7 +201,10 @@ public static class RegistryChange
             var values = now.ValuesOf(at);
             keys.Add((at, values));
             items += 1 + values.Count;
-            if (items > MostItems) return null;
+            if (!now.Readable(at)) problem = PlanProblem.Unreadable;
+            else if (values.Any(v => !v.Supported)) problem = PlanProblem.UnsupportedType;
+            else if (items > MostItems) problem = PlanProblem.TooBig;
+            if (problem != PlanProblem.None) return null;
             foreach (string sub in now.SubKeys(at).OrderByDescending(s => s, StringComparer.OrdinalIgnoreCase)) open.Push(RegistryPath.Child(at, sub));
         }
         return RegFile.Write(keys);

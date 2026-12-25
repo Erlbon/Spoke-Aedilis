@@ -60,13 +60,13 @@ public sealed class RegistryReader : IRegistryExact
             string Name(IdentityReference id)
             {
                 try { return id.Translate(typeof(NTAccount)).Value; }
-                catch (IdentityNotMappedException) { return id.Value; }
+                catch (SystemException) { return id.Value; }   // no account of that name, or a domain that does not answer
             }
             var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>()
                 .Select(r => new PermissionRule(Name(r.IdentityReference), r.AccessControlType == AccessControlType.Allow, r.RegistryRights.ToString(), r.IsInherited)).ToList();
             return new KeyPermissions(security.GetOwner(typeof(SecurityIdentifier)) is { } owner ? Name(owner) : "", rules);
         }
-        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException or InvalidOperationException)
+        catch (SystemException)
         {
             return null;
         }
@@ -82,6 +82,27 @@ public sealed class RegistryReader : IRegistryExact
         catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException)
         {
             return true;   // it is there, closed to this program
+        }
+        catch (ArgumentException)
+        {
+            return false;   // a name Windows takes for no key (too long)
+        }
+    }
+
+    public bool Readable(string path)
+    {
+        try
+        {
+            using var key = Open(path);
+            return true;
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (Exception e) when (e is IOException or ArgumentException)
+        {
+            return true;   // not there
         }
     }
 

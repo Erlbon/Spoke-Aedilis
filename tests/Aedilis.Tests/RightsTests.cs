@@ -471,6 +471,7 @@ public class RightsTests
         var (errors, commands) = Parse([RegistryScript(new SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", new RegValue("a", RegValue.DWord, [1, 0, 0, 0])))]);
         Assert.Equal(0, errors);
         Assert.Empty(commands);
+        Assert.Contains("'C'{$null=$b.CreateSubKey($p)}", RegistryScript());   // an object left on the pipeline is formatted with commands loaded from modules
 
         var noise = new Random(7);
         byte[] Noise() { var b = new byte[40]; noise.NextBytes(b); return b; }

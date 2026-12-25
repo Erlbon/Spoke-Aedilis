@@ -9,7 +9,13 @@ public sealed record RegValue(string Name, uint Type, byte[] Bytes)
     public const uint None = 0, String = 1, ExpandString = 2, Binary = 3, DWord = 4, MultiString = 7, QWord = 11;
 
     /// <summary>The types that this page can write back and put in a .reg file exactly. Any other type is left to Registry Editor.</summary>
-    public bool Supported => Type is None or String or ExpandString or Binary or DWord or MultiString or QWord;
+    public bool Supported => Type switch
+    {
+        DWord => Bytes.Length == 4,
+        QWord => Bytes.Length == 8,
+        None or String or ExpandString or Binary or MultiString => true,
+        _ => false,
+    };
 
     public bool SameData(RegValue other) => Type == other.Type && Bytes.AsSpan().SequenceEqual(other.Bytes);
 }
@@ -88,6 +94,7 @@ public static class RegFile
         var ops = new List<RegOp>();
         if (lines.Count == 0 || lines[0].Text is not (Header or "REGEDIT4")) throw new RegFileException(lines.Count == 0 ? 1 : lines[0].Number, "A .reg file starts with \"" + Header + "\".");
         string? key = null;
+        bool ansi = lines[0].Text == "REGEDIT4";
         foreach (var (number, line) in lines.Skip(1))
         {
             if (line.StartsWith('['))
@@ -95,13 +102,17 @@ public static class RegFile
                 if (!line.EndsWith(']')) throw new RegFileException(number, "A key's line ends with ].");
                 string name = line[1..^1];
                 bool delete = name.StartsWith('-');
-                key = RegistryPath.Normalise(delete ? name[1..] : name) ?? throw new RegFileException(number, "The key does not start with a hive.");
-                if (key.IndexOf('\\') < 0 && delete) throw new RegFileException(number, "A hive cannot be deleted.");
+                var parts = (delete ? name[1..] : name).Split('\\');
+                // not RegistryPath.Normalise: it trims the names, and a key's name may start or end with a space
+                string hive = RegistryPath.Normalise(parts[0]) ?? throw new RegFileException(number, "The key does not start with a hive.");
+                if (parts.Skip(1).Any(p => p.Length == 0)) throw new RegFileException(number, "A key's name is empty.");
+                key = string.Join('\\', parts.Skip(1).Prepend(hive));
+                if (parts.Length == 1 && delete) throw new RegFileException(number, "A hive cannot be deleted.");
                 ops.Add(delete ? new DeleteKey(key) : new CreateKey(key));
                 continue;
             }
             if (key == null) throw new RegFileException(number, "A value comes before any key.");
-            ops.Add(ParseValue(number, line, key));
+            ops.Add(ParseValue(number, line, key, ansi));
         }
         return ops;
     }
@@ -136,7 +147,7 @@ public static class RegFile
         return at > 0 && line[(at + 1)..].StartsWith("hex", StringComparison.Ordinal);
     }
 
-    private static RegOp ParseValue(int number, string line, string key)
+    private static RegOp ParseValue(int number, string line, string key, bool ansi)
     {
         string name;
         int at;
@@ -158,7 +169,14 @@ public static class RegFile
         if (at >= line.Length || line[at] != '=') throw new RegFileException(number, "The value's name is not followed by =.");
         string data = line[(at + 1)..].Trim();
         if (data == "-") return new DeleteValue(key, name);
-        return new SetValue(key, new RegValue(name, TypeOf(number, data, out var bytes), bytes));
+        uint type = TypeOf(number, data, out var bytes);
+        // in a REGEDIT4 file the text types are bytes of ANSI, which Windows keeps as UTF-16
+        if (ansi && type is RegValue.String or RegValue.ExpandString or RegValue.MultiString && data.StartsWith("hex", StringComparison.Ordinal))
+            bytes = Encoding.Unicode.GetBytes(Encoding.Latin1.GetString(bytes));
+        var value = new RegValue(name, type, bytes);
+        if ((type == RegValue.DWord && bytes.Length != 4) || (type == RegValue.QWord && bytes.Length != 8))
+            throw new RegFileException(number, "A dword holds four bytes and a qword eight.");
+        return new SetValue(key, value);
     }
 
     private static uint TypeOf(int number, string data, out byte[] bytes)

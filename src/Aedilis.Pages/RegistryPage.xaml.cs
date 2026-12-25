@@ -37,7 +37,11 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
         {
             if (e.OriginalSource is TreeViewItem { Tag: Node } item) _ = EnsureChildrenAsync(item);
         }));
-        Tree.SelectedItemChanged += (_, _) => _showing = ShowValuesAsync();
+        Tree.SelectedItemChanged += (_, _) =>
+        {
+            CloseForm();   // it was opened for another key
+            _showing = ShowValuesAsync();
+        };
         ValueList.SelectionChanged += (_, _) => ShowData();
         GoButton.Click += async (_, _) => await GoToTypedAsync();
         AddressBox.PreviewKeyDown += async (_, e) =>
@@ -268,6 +272,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
 
     private FormMode _mode;
     private bool _busy, _settingFavourites;
+    private string? _formKey, _formValue;   // what the form was opened for: the picked key and value may change while it is open
 
     /// <summary>Runs a script with administrator rights and gives its exit code: Windows' own question and PowerShell, unless a test
     /// gives made-up answers.</summary>
@@ -318,7 +323,14 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
         RemoveFavouriteButton.Click += (_, _) => RemoveFavourite();
         FavouriteBox.SelectionChanged += async (_, _) =>
         {
-            if (!_settingFavourites && FavouriteBox.SelectedItem is string path) await GoToAsync(path);
+            if (_settingFavourites || FavouriteBox.SelectedItem is not string path) return;
+            if (!await GoToAsync(path))
+            {
+                _settingFavourites = true;   // the key is gone: the favourite stays picked, so that it can be removed
+                FavouriteBox.SelectedItem = path;
+                _settingFavourites = false;
+                UpdateChangeButtons();
+            }
         };
         FormSaveButton.Click += (_, _) => Changed = SaveFormAsync();
         FormCancelButton.Click += (_, _) => CloseForm();
@@ -391,10 +403,20 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
     private async Task SaveKeyAsync()
     {
         if (Picked is not { } path) return;
-        string? text = await Task.Run(() => RegistryChange.Export(path, _view));
+        var (text, problem) = await Task.Run(() =>
+        {
+            string? made = RegistryChange.Export(path, _view, out var why);
+            return (made, why);
+        });
         if (text == null)
         {
-            Refuse(Texts.Say(Phrase.RegTooBig, RegistryPath.Display(path), RegistryChange.MostItems));
+            string shown = RegistryPath.Display(path);
+            Refuse(problem switch
+            {
+                PlanProblem.Unreadable => Texts.Say(Phrase.RegClosed, shown),
+                PlanProblem.UnsupportedType => Texts.Say(Phrase.RegUnsupported, shown),
+                _ => Texts.Say(Phrase.RegTooBig, shown, RegistryChange.MostItems),
+            });
             return;
         }
         if (AskSaveFile(RegistryPath.NameOf(path)) is { } file) await PageParts.SaveAsync(file, text, Encoding.Unicode, Status);
@@ -405,6 +427,8 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
     private void OpenForm(FormMode mode, string name, uint type, string data)
     {
         _mode = mode;
+        _formKey = Picked;
+        _formValue = PickedValue?.Entry.Name;
         bool isValue = mode is FormMode.NewValue or FormMode.EditValue;
         FormNameLabel.Text = Texts.Say(mode is FormMode.NewKey or FormMode.RenameKey ? Phrase.RegFormKey : Phrase.ColName);
         AutomationProperties.SetName(FormName, FormNameLabel.Text);
@@ -449,7 +473,20 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
 
     private async Task SaveFormAsync()
     {
-        if (Picked is not { } key) return;
+        if (_formKey == null || !FormSaveButton.IsEnabled) return;
+        FormSaveButton.IsEnabled = false;   // a second click while the first is being checked must not make the change twice
+        try
+        {
+            await SaveFormCoreAsync(_formKey);
+        }
+        finally
+        {
+            FormSaveButton.IsEnabled = true;
+        }
+    }
+
+    private async Task SaveFormCoreAsync(string key)
+    {
         string name = FormName.Text;
         string shown = RegistryPath.Display(key);
         void Problem(Phrase phrase, params object[] args) => Status.End(Texts.Say(phrase, args));
@@ -465,10 +502,10 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
                 if (_mode == FormMode.NewKey)
                     await ApplyAsync([new CreateKey(target)], Texts.Say(Phrase.RegKeyMadeDone, RegistryPath.Display(target)), target);
                 else
-                    await ApplyAsync([new CopyKey(key, target), new DeleteKey(key)], Texts.Say(Phrase.RegRenamedDone, shown, RegistryPath.Display(target)), target);
+                    await ApplyAsync([new CopyKey(key, target), new DeleteKey(key)], Texts.Say(Phrase.RegKeyRenamedDone, shown, RegistryPath.Display(target)), target);
                 return;
             case FormMode.RenameValue:
-                string old = PickedValue!.Entry.Name;
+                string old = _formValue!;
                 if (name.Length == 0) { Problem(Phrase.RegNeedName); return; }
                 if (name.Equals(old, StringComparison.OrdinalIgnoreCase)) { CloseForm(); return; }   // registry names ignore case: a change of case alone is no rename
                 if (ExactValue(key, name) != null) { Problem(Phrase.RegNameExists, name); return; }
@@ -554,6 +591,8 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
             PlanProblem.UnsupportedType => Texts.Say(Phrase.RegUnsupported, name),
             PlanProblem.UnsupportedName => Texts.Say(Phrase.RegBadName, name),
             PlanProblem.ProtectedKey => Texts.Say(Phrase.RegProtected, name),
+            PlanProblem.Unreadable => Texts.Say(Phrase.RegClosed, name),
+            PlanProblem.MixedHome => Texts.Say(Phrase.RegMixed, name),
             _ => null,
         };
         if (why == null)
@@ -658,6 +697,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
         }
         // after any other failure the copy is kept: the script may have got part of the way
         await RefreshAsync(goTo);
+        UpdateButtons();
         string copy = file == null ? "" : " " + Texts.Say(Phrase.RegBackupIn, file);
         Status.End(outcome switch
         {
