@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using Aedilis.Pages.Look;
 
 namespace Aedilis.Pages;
@@ -21,10 +22,17 @@ public partial class ChangeStrip : UserControl
     /// <summary>Called with the work that a click started, so that a test can wait for it.</summary>
     public Action<Task>? Started { get; set; }
 
-    public void Show(string text, params StripButton[] buttons)
+    public void Show(string text, params StripButton[] buttons) => Show(text, null, buttons);
+
+    /// <param name="tick">A choice that is off at first and that a click on a button then reads from <see cref="Ticked"/>; none for no choice.</param>
+    public void Show(string text, string? tick, params StripButton[] buttons)
     {
         Message.Text = text;
         AutomationProperties.SetName(Message, text);
+        Tick.IsChecked = false;
+        Tick.Content = tick;
+        if (tick != null) AutomationProperties.SetName(Tick, tick);
+        Tick.Visibility = tick == null ? Visibility.Collapsed : Visibility.Visible;
         Buttons.Children.Clear();
         foreach (var b in buttons)
         {
@@ -61,6 +69,11 @@ public partial class ChangeStrip : UserControl
 
     /// <summary>The buttons now shown, for the tests.</summary>
     internal IReadOnlyList<Button> ShownButtons => Buttons.Children.OfType<Button>().ToList();
+
+    /// <summary>Whether the choice shown with the question is on. It stays as it was when a button closed the strip.</summary>
+    internal bool Ticked => Tick.IsChecked == true;
+
+    internal ToggleButton TickBox => Tick;
 
     internal string Text => Message.Text;
 

@@ -4,11 +4,13 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Aedilis.Engine.Devices;
+using Aedilis.Engine.Rights;
 
 namespace Aedilis.Pages;
 
 /// <summary>The Devices page: the devices Windows knows, by class, with their driver and whether they work; searched, filtered,
-/// sorted, copied and saved. It only reads.</summary>
+/// sorted, copied and saved. A device can be disabled, enabled, uninstalled or have its driver rolled back, and Windows can be asked to
+/// scan for changes: each asks Windows for administrator rights, once.</summary>
 public partial class DevicesPage : UserControl, IToolPage
 {
     private readonly Func<IReadOnlyList<DeviceEntry>> _read;
@@ -16,6 +18,7 @@ public partial class DevicesPage : UserControl, IToolPage
     private IReadOnlyList<DeviceEntry> _all = [];
     private DeviceGroup _group;
     private bool _loading;
+    private bool _busy;
 
     /// <param name="dark">Roda's Dark look; Metal Light when false.</param>
     /// <param name="read">Where the devices come from: Windows unless a test or a picture gives made-up ones.</param>
@@ -34,7 +37,14 @@ public partial class DevicesPage : UserControl, IToolPage
         NotConnectedToggle.Click += (_, _) => Show();
         List.SelectionChanged += (_, _) => ShowDetails();
         OpenToolButton.Click += (_, _) => OpenTool(WindowsTools.DeviceManager);
-        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading));
+        Strip.Closed = () => List.Focus();
+        Strip.Started = work => Changed = work;
+        DisableButton.Click += (_, _) => AskDisable();
+        EnableButton.Click += (_, _) => AskEnable();
+        UninstallButton.Click += (_, _) => AskUninstall();
+        RollBackButton.Click += (_, _) => AskRollBack();
+        ScanButton.Click += (_, _) => Changed = ChangeAsync(Texts.Say(Phrase.Devices), RightsScripts.ScanDevices, Texts.Say(Phrase.DevicesScannedDone));
+        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading && !_busy));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => PageParts.Copy(DetailsText(Picked!), Status), (_, e) => e.CanExecute = Picked != null));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.SaveAs, async (_, _) => await SaveListWithDialogAsync(), (_, e) => e.CanExecute = List.Items.Count > 0));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusSearch()));
@@ -44,6 +54,12 @@ public partial class DevicesPage : UserControl, IToolPage
     /// <summary>Opens one of Windows' own tools.</summary>
     public Action<string> OpenTool { get; set; } = WindowsTools.Open;
 
+    /// <summary>Runs a rights script after Windows' question: its exit code. A test gives one that changes nothing.</summary>
+    public Func<string, Task<int>> Elevate { get; set; } = Elevation.RunAsync;
+
+    /// <summary>The change that was asked for last, for the tests to wait for.</summary>
+    internal Task Changed { get; private set; } = Task.CompletedTask;
+
     public void FocusSearch()
     {
         SearchBox.Focus();
@@ -51,9 +67,13 @@ public partial class DevicesPage : UserControl, IToolPage
     }
 
     /// <summary>Reads the devices (on another thread, with the wait line) and shows them. A device that was picked stays picked.</summary>
-    public async Task LoadAsync()
+    public Task LoadAsync() => ReadAsync();
+
+    /// <returns>Whether the devices could be read.</returns>
+    private async Task<bool> ReadAsync()
     {
         _loading = true;
+        UpdateActions();
         Status.Begin(Texts.Say(Phrase.ReadingDevices));
         try
         {
@@ -62,11 +82,13 @@ public partial class DevicesPage : UserControl, IToolPage
         catch (Exception e)   // Windows can refuse in more ways than are worth telling apart: say what it said, keep the old list
         {
             _loading = false;
+            UpdateActions();
             Status.End(Texts.Say(Phrase.CouldNotReadDevices, e.Message));
-            return;
+            return false;
         }
         _loading = false;
         Show();
+        return true;
     }
 
     /// <summary>The devices the list shows now, in order.</summary>
@@ -120,8 +142,10 @@ public partial class DevicesPage : UserControl, IToolPage
     private void ShowDetails()
     {
         bool picked = Picked != null;
+        Strip.Hide();
         PickHint.Visibility = picked ? Visibility.Collapsed : Visibility.Visible;
-        Details.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        Details.Visibility = Actions.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        UpdateActions();
         if (Picked is not { } device) return;
         DetailTitle.Text = device.Name;
         DetailClass.Text = string.Join(", ", new[] { device.Class, device.Manufacturer }.Where(t => t.Length > 0));
@@ -130,6 +154,107 @@ public partial class DevicesPage : UserControl, IToolPage
         FactInstance.Text = device.InstanceId;
         HardwareIdsText.Text = string.Join(Environment.NewLine, device.HardwareIds);
     }
+
+    /// <summary>Turns on the buttons that fit the picked device. All are off while something is read or changed.</summary>
+    private void UpdateActions()
+    {
+        var d = Picked;
+        bool idle = d != null && !_loading && !_busy;
+        DisableButton.IsEnabled = idle && d!.Present && !d.Disabled;
+        EnableButton.IsEnabled = idle && d!.Disabled;
+        UninstallButton.IsEnabled = idle;
+        RollBackButton.IsEnabled = idle && d!.Present && d.DriverVersion.Length > 0;
+        ScanButton.IsEnabled = !_loading && !_busy;
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private static StripButton Cancel => new(Texts.Say(Phrase.Cancel), false, null);
+
+    private string LockOutWarning(DeviceEntry d) => d.CanLockYouOut ? " " + Texts.Say(Phrase.LockOutNote) : "";
+
+    private void AskDisable()
+    {
+        if (Picked is not { } d) return;
+        Task Disable() => ChangeAsync(d.Name, () => RightsScripts.SetDeviceEnabled(d.InstanceId, false), Texts.Say(Phrase.DeviceDisabledDone, d.Name),
+            check: (d.InstanceId, now => now.Disabled));
+        if (d.CanLockYouOut)
+            Strip.Show(Texts.Say(Phrase.DisableDeviceQuestion, d.Name) + LockOutWarning(d), new StripButton(Texts.Say(Phrase.DisableDevice), true, Disable), Cancel);
+        else
+            Changed = Disable();
+    }
+
+    private void AskEnable()
+    {
+        if (Picked is { } d)
+            Changed = ChangeAsync(d.Name, () => RightsScripts.SetDeviceEnabled(d.InstanceId, true), Texts.Say(Phrase.DeviceEnabledDone, d.Name),
+                check: (d.InstanceId, now => !now.Disabled));
+    }
+
+    private void AskUninstall()
+    {
+        if (Picked is not { } d) return;
+        string? tick = d.HasOwnDriverPackage ? Texts.Say(Phrase.AlsoDeletePackage, d.DriverInf) : null;
+        Strip.Show(Texts.Say(Phrase.UninstallDeviceQuestion, d.Name) + LockOutWarning(d), tick,
+            new StripButton(Texts.Say(Phrase.UninstallDevice), true,
+                () => ChangeAsync(d.Name, () => RightsScripts.UninstallDevice(d.InstanceId, Strip.Ticked ? d.DriverInf : null),
+                    Texts.Say(Phrase.DeviceUninstalledDone, d.Name), kept: Texts.Say(Phrase.PackageKept, d.Name, d.DriverInf))),
+            Cancel);
+    }
+
+    private void AskRollBack()
+    {
+        if (Picked is not { } d) return;
+        Strip.Show(Texts.Say(Phrase.RollBackQuestion, d.Name, DeviceWords.Driver(d)),
+            new StripButton(Texts.Say(Phrase.RollBackDriver), true,
+                () => ChangeAsync(d.Name, () => RightsScripts.RollBackDriver(d.InstanceId), Texts.Say(Phrase.DriverRolledBackDone, d.Name))),
+            Cancel);
+    }
+
+    /// <summary>Runs one change: Windows' question, then the script. Then it reads the devices again and says how it went.</summary>
+    /// <param name="kept">What to say when the device is uninstalled and Windows kept its driver package.</param>
+    /// <param name="check">A device that Windows must now show in a state, as pnputil ends with 0 even for an id that no device has.</param>
+    private async Task ChangeAsync(string name, Func<string> script, string done, string? kept = null, (string Id, Func<DeviceEntry, bool> Worked)? check = null)
+    {
+        _busy = true;
+        UpdateActions();
+        Status.Begin(Texts.Say(Phrase.WaitingForWindows));
+        int code;
+        try
+        {
+            code = await Elevate(script());
+        }
+        finally
+        {
+            _busy = false;
+        }
+        var outcome = RightsOutcomes.Of(code);
+        if (outcome == RightsOutcome.Cancelled)
+        {
+            UpdateActions();
+            Status.End(Texts.Say(Phrase.AnsweredNo));
+            return;
+        }
+        if (outcome is not (RightsOutcome.Done or RightsOutcome.RestartNeeded or RightsOutcome.DriverPackageKept))
+        {
+            UpdateActions();
+            Status.End(Refusal(name, outcome, code));
+            return;
+        }
+        bool read = await ReadAsync();
+        string text = outcome == RightsOutcome.DriverPackageKept ? kept! : done;
+        if (outcome == RightsOutcome.RestartNeeded) text += " " + Texts.Say(Phrase.NeedsRestart);
+        else if (check is { } c && _all.FirstOrDefault(d => d.InstanceId == c.Id) is { } now && !c.Worked(now)) text = Texts.Say(Phrase.DeviceNotChanged, name);
+        Status.End(text + (read ? "" : " " + Status.Text));
+    }
+
+    /// <summary>Windows' refusal in plain words.</summary>
+    private static string Refusal(string name, RightsOutcome outcome, int code) => outcome switch
+    {
+        RightsOutcome.NoEarlierDriver => Texts.Say(Phrase.NoEarlierDriver, name),
+        RightsOutcome.NoReason => Texts.Say(Phrase.DeviceNoReason),
+        _ => Texts.Say(Phrase.RefusedOther, name,
+            code < 0 ? Texts.Say(Phrase.DeviceError, code) : $"{RightsOutcomes.WindowsMessage(code)} {Texts.Say(Phrase.WindowsError, code)}"),
+    };
 
     private static string StatusText(DeviceEntry device) =>
         device.Present && device.Problem != 0 ? DeviceWords.Problem(device.Problem) : DeviceWords.Status(device);
