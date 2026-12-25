@@ -231,8 +231,8 @@ public partial class ServicesPage : UserControl
         if (names.Count == 1)
             Changed = ChangeAsync(s, () => RightsScripts.Stop(names), done);
         else
-            ShowStrip(Texts.Say(Phrase.StopOthersQuestion, s.DisplayName, names.Count - 1, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
-                new StripButton(Texts.Say(Phrase.StopAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Stop(names), done)),
+            ShowStrip(Texts.Say(Phrase.StopOthersQuestion, s.DisplayName, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
+                new StripButton(Texts.Say(Phrase.StopAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Stop(names), done, chain: true)),
                 new StripButton(Texts.Say(Phrase.Cancel), false, null));
     }
 
@@ -244,8 +244,8 @@ public partial class ServicesPage : UserControl
         if (names.Count == 1)
             Changed = ChangeAsync(s, () => RightsScripts.Restart(names), done);
         else
-            ShowStrip(Texts.Say(Phrase.RestartOthersQuestion, s.DisplayName, names.Count - 1, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
-                new StripButton(Texts.Say(Phrase.RestartAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Restart(names), done)),
+            ShowStrip(Texts.Say(Phrase.RestartOthersQuestion, s.DisplayName, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
+                new StripButton(Texts.Say(Phrase.RestartAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Restart(names), done, chain: true)),
                 new StripButton(Texts.Say(Phrase.Cancel), false, null));
     }
 
@@ -264,7 +264,7 @@ public partial class ServicesPage : UserControl
     private List<string> StopChain(ServiceEntry s) => _graph.ToStopFirst(s.Name).Select(d => d.Name).Append(s.Name).ToList();
 
     /// <summary>Runs one change: Windows' question, then the script. Then it reads the services again and says how it went.</summary>
-    private async Task ChangeAsync(ServiceEntry service, Func<string> script, string done)
+    private async Task ChangeAsync(ServiceEntry service, Func<string> script, string done, bool chain = false)
     {
         string name = service.DisplayName;
         string text;
@@ -306,14 +306,15 @@ public partial class ServicesPage : UserControl
         string tail = read ? "" : " " + Status.Text;
         if (outcome == RightsOutcome.Done) Status.End(done + tail);
         else if (outcome == RightsOutcome.AlreadyInState) Status.End(Texts.Say(Phrase.NothingToChange, name) + tail);
-        else Refuse(service, outcome, code);
+        else Refuse(service, outcome, code, chain);
     }
 
     /// <summary>Windows' refusal in plain words, with the way out where there is one.</summary>
-    private void Refuse(ServiceEntry s, RightsOutcome outcome, int code)
+    private void Refuse(ServiceEntry s, RightsOutcome outcome, int code, bool chain)
     {
         string name = s.DisplayName;
-        string text = outcome switch
+        // the script gives no name: any member of a chain may be the one Windows refused, so a chain gets Windows' words and no name
+        string text = chain && outcome != RightsOutcome.NoReason ? RightsOutcomes.WindowsMessage(code) : outcome switch
         {
             RightsOutcome.AccessDenied => Texts.Say(Phrase.RefusedAccess, name),
             RightsOutcome.OthersNeedIt => Texts.Say(Phrase.RefusedOthersNeedIt, name),
@@ -329,8 +330,9 @@ public partial class ServicesPage : UserControl
             _ => Texts.Say(Phrase.RefusedOther, name, RightsOutcomes.WindowsMessage(code)),
         };
         if (outcome != RightsOutcome.NoReason) text += " " + Texts.Say(Phrase.WindowsError, code);
+        if (chain) text += " " + Texts.Say(Phrase.ChainNote, name);
         var close = new StripButton(Texts.Say(Phrase.Close), false, null);
-        if (outcome == RightsOutcome.Disabled)
+        if (outcome == RightsOutcome.Disabled && !chain)
             ShowStrip(text, new StripButton(Texts.Say(Phrase.SetManualAndStart), true,
                 () => ChangeAsync(s, () => RightsScripts.SetManualAndStart(s.Name), Texts.Say(Phrase.ServiceStarted, name))), close);
         else

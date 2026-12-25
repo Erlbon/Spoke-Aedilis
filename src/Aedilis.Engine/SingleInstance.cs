@@ -1,11 +1,14 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Security.Principal;
 
 namespace Aedilis.Engine;
 
 /// <summary>One window for each Windows session (card 4285 A): the first program to start holds a name; a second one hands the page
 /// it was asked for to the first, through a pipe that only the same user can use, and ends. The message is a page's name and nothing
-/// else; the first program reads it as a name and shows that page, or the default one for a name it does not know.</summary>
+/// else; the first program reads it as a name and shows that page, or the default one for a name it does not know.
+/// A program started with administrator rights and one started without cannot use each other's pipe (Windows refuses it), so each
+/// kind has its own name and its own window.</summary>
 public sealed class SingleInstance : IDisposable
 {
     private readonly Mutex _mutex;
@@ -15,6 +18,7 @@ public sealed class SingleInstance : IDisposable
     /// <param name="name">What the instances share: one name, one window.</param>
     public SingleInstance(string name)
     {
+        if (IsElevated) name += "-admin";
         _mutex = new Mutex(true, @"Local\" + name, out bool created);
         IsFirst = created;
         _pipe = $"{name}-{Process.GetCurrentProcess().SessionId}";
@@ -22,6 +26,15 @@ public sealed class SingleInstance : IDisposable
 
     /// <summary>True when no other program holds the name: this one is the window.</summary>
     public bool IsFirst { get; }
+
+    private static bool IsElevated
+    {
+        get
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+    }
 
     /// <summary>Starts listening. Each message a second program sends is given to <paramref name="onMessage"/> on a thread of its own.</summary>
     public void Listen(Action<string> onMessage) => _ = Task.Run(async () =>

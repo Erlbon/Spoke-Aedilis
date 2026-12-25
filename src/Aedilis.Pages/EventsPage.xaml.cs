@@ -356,7 +356,7 @@ public partial class EventsPage : UserControl, IDisposable
         {
             await read();
         }
-        catch (NeedsRightsException)
+        catch (NeedsRightsException) when (!log.Source.IsFile)   // the Windows question can copy a log, not make a file readable
         {
             _needsRights = true;
         }
