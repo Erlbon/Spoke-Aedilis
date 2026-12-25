@@ -242,7 +242,7 @@ public class RightsTests
     [Theory]
     [InlineData(0, RightsOutcome.Done)]
     [InlineData(2, RightsOutcome.NotFound)]
-    [InlineData(-2147216624, RightsOutcome.TaskDisabled)]   // 0x80041310
+    [InlineData(-2147216602, RightsOutcome.TaskDisabled)]   // 0x80041326
     [InlineData(1223, RightsOutcome.Cancelled)]
     [InlineData(5, RightsOutcome.AccessDenied)]
     [InlineData(1051, RightsOutcome.OthersNeedIt)]

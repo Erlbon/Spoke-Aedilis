@@ -289,7 +289,7 @@ public class TasksTests
         await c.Page.Changed;
         Assert.Equal("Update is not there any more. Refresh the list.", c.Page.Status.Text);
 
-        c.Answer = unchecked((int)0x80041310);
+        c.Answer = unchecked((int)0x80041326);
         PageActions.Click(c.Page.DisableButton);
         await c.Page.Changed;
         Assert.Equal("Task Scheduler will not run Update while it is disabled. Enable it first.", c.Page.Status.Text);
@@ -314,6 +314,7 @@ public class TasksTests
         Directory.CreateDirectory(c.Chosen);
         PageActions.Click(c.Page.Strip.ShownButtons[0]);
         Assert.Equal(c.Chosen, c.Page.Settings.TaskBackupFolder);
+        Assert.Equal(c.Chosen, new SpokeSettings(Path.Combine(c.Folder, "settings.json")).TaskBackupFolder);   // kept for the next run
         Assert.Contains(c.Chosen, c.Page.Strip.Text);
         Assert.Empty(c.Scripts);
 
@@ -340,6 +341,13 @@ public class TasksTests
         PageActions.Click(c.Page.Strip.ShownButtons[0]);
         await c.Page.Changed;
         Assert.Equal(copy, Assert.Single(Directory.GetFiles(c.Chosen)));
+
+        // Windows refused for another reason: whether the task is still there is not known, so the copy stays
+        c.Answer = 5;
+        PageActions.Click(c.Page.DeleteButton);
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        await c.Page.Changed;
+        Assert.Equal(2, Directory.GetFiles(c.Chosen).Length);
     });
 
     [Fact]
@@ -361,6 +369,7 @@ public class TasksTests
         Assert.Equal(2, c.Scripts.Count);
         Assert.StartsWith("7 tasks", c.Page.Status.Text);
         Assert.Equal("Show only what Windows lists for me", c.Page.ShowAllText.Text);
+        Assert.True(c.Page.ShowAllButton.IsEnabled);
         Assert.Empty(Directory.GetFiles(c.Page.CopyFolder));   // the copy is not kept
 
         c.Page.List.SelectedItem = c.Page.List.Items.OfType<object>().First(r => r.ToString()!.StartsWith("Update,"));
@@ -377,6 +386,21 @@ public class TasksTests
         PageActions.Click(c.Page.ShowAllButton);   // back to what Windows lists
         await Until(() => c.Page.Shown.Count == 6);
         Assert.Equal(4, c.Scripts.Count);
+    });
+
+    [Fact]
+    public Task A_copy_that_cannot_be_read_leaves_the_list_and_the_buttons_as_they_were() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        c.Page.ReadCopy = _ => throw new IndexOutOfRangeException("cut off");
+        await c.Page.LoadAsync();
+
+        PageActions.Click(c.Page.ShowAllButton);
+        await Until(() => c.Scripts.Count == 1 && c.Page.ShowAllButton.IsEnabled);
+
+        Assert.Contains("cut off", c.Page.Status.Text);
+        Assert.Equal(6, c.Page.Shown.Count);
+        Assert.Empty(Directory.GetFiles(c.Page.CopyFolder));
     });
 
     private static async Task Until(Func<bool> done)

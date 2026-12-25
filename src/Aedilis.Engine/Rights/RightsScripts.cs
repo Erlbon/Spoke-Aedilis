@@ -39,7 +39,7 @@ public static class RightsScripts
         "else{$n=1};if(-not $n){$n=1};exit $n};exit 0";
 
     // Task Scheduler answers with an HRESULT, which PowerShell may turn into a .NET exception that still holds it (a missing file, access
-    // denied): a Windows error number inside it (0x8007xxxx) is given as that number, any other whole (0x80041310: disabled)
+    // denied): a Windows error number inside it (0x8007xxxx) is given as that number, any other whole (0x80041326: disabled)
     private const string TaskTail =
         "}catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};$n=$e.HResult;" +
         "if(($n -band 0xFFFF0000) -eq 0x80070000){$n=$n -band 0xFFFF};if(-not $n){$n=1};exit $n};exit 0";
@@ -109,7 +109,7 @@ public static class RightsScripts
 
     /// <summary>Deletes a task. There is no way back from Task Scheduler's side: the page saves the task's XML first.</summary>
     public static string DeleteTask(string path) =>
-        TaskHead + "$p=" + Data(path) + ";$i=$p.LastIndexOf($r);" +
+        TaskHead + "$p=" + Data(path) + ";$i=$p.LastIndexOf($r,[StringComparison]::Ordinal);" +
         "$s.GetFolder($(if($i -gt 0){$p.Substring(0,$i)}else{$r})).DeleteTask($p.Substring($i+1),0)" + TaskTail;
 
     /// <summary>Writes every task of this PC, the ones that only an administrator may see too, into a new XML file that the Spoke reads
@@ -118,9 +118,10 @@ public static class RightsScripts
     /// <paramref name="file"/> must not exist. A task that closes itself off while it is read is left out.</summary>
     public static string ListAllTasks(string file) =>
         TaskHead + "$o=[IO.File]::Open(" + Data(file) + ",'CreateNew','Write','None');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
+        "$q={param($x)try{[Xml.XmlConvert]::VerifyXmlChars([string]$x)}catch{''}};" +
         "$f={param($g)foreach($t in $g.GetTasks(1)){try{$i=$t.Definition;$a=$i.RegistrationInfo;$k=$i.Principal;" +
-        "$v=@($t.Path,[int]$t.State,$t.LastRunTime.ToString('o'),$t.LastTaskResult,$t.NextRunTime.ToString('o'),$a.Description,$a.Author,$k.UserId,$k.RunLevel,$t.Xml);" +
-        "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',[string]$x)};$w.WriteEndElement()}catch{}};" +
+        "$v=@($t.Path,[int]$t.State,$t.LastRunTime.ToString('o'),$t.LastTaskResult,$t.NextRunTime.ToString('o'),$a.Description,$a.Author,$(if($k.UserId){$k.UserId}else{$k.GroupId}),$k.RunLevel,$t.Xml);" +
+        "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',(& $q $x))};$w.WriteEndElement()}catch{}};" +
         "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close()" + TaskTail;
 
     /// <summary>The arguments for Windows PowerShell that run a script above.</summary>

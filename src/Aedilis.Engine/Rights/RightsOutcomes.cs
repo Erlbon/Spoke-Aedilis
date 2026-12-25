@@ -26,7 +26,7 @@ public enum RightsOutcome
     TimedOut,
     /// <summary>The task or its folder is not there (any more): Windows error 2.</summary>
     NotFound,
-    /// <summary>Task Scheduler will not start a task that is switched off (0x80041310).</summary>
+    /// <summary>Task Scheduler will not start a task that is switched off (0x80041326).</summary>
     TaskDisabled,
     /// <summary>PowerShell stopped without a Windows error number (exit code 1): nothing more is known.</summary>
     NoReason,
@@ -44,7 +44,7 @@ public static class RightsOutcomes
         1 => RightsOutcome.NoReason,
         2 => RightsOutcome.NotFound,
         5 => RightsOutcome.AccessDenied,
-        unchecked((int)0x80041310) => RightsOutcome.TaskDisabled,
+        unchecked((int)0x80041326) => RightsOutcome.TaskDisabled,
         1051 => RightsOutcome.OthersNeedIt,
         1053 => RightsOutcome.NoAnswer,
         1056 or 1062 => RightsOutcome.AlreadyInState,

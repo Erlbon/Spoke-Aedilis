@@ -5,7 +5,6 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Xml;
 using Aedilis.Engine;
 using Aedilis.Engine.Rights;
 using Aedilis.Engine.Tasks;
@@ -97,6 +96,7 @@ public partial class TasksPage : UserControl, IToolPage
     private async Task<bool> ReadAsync()
     {
         _loading = true;
+        UpdateActions();
         Status.Begin(Texts.Say(Phrase.ReadingTasks));
         try
         {
@@ -105,11 +105,13 @@ public partial class TasksPage : UserControl, IToolPage
         catch (Exception e)   // Task Scheduler can be off or refuse in more ways than are worth telling apart: say what it said, keep the old list
         {
             _loading = false;
+            UpdateActions();
             Status.End(Texts.Say(Phrase.CouldNotReadTasks, e.Message));
             return false;
         }
         _loading = false;
         Show();
+        UpdateActions();
         return true;
     }
 
@@ -133,6 +135,7 @@ public partial class TasksPage : UserControl, IToolPage
         var outcome = RightsOutcomes.Of(code);
         if (outcome != RightsOutcome.Done)
         {
+            TryDelete(file);   // Windows' PowerShell may have got as far as a part of it
             UpdateActions();
             Status.End(outcome == RightsOutcome.Cancelled
                 ? Texts.Say(Phrase.AnsweredNo)
@@ -140,13 +143,15 @@ public partial class TasksPage : UserControl, IToolPage
             return;
         }
         _loading = true;
+        UpdateActions();
         try
         {
             _all = await Task.Run(() => ReadCopy(file));
         }
-        catch (Exception e) when (e is IOException or XmlException or FormatException)
+        catch (Exception e)   // the copy is a file that a program of the user's may have changed: whatever is wrong with it, say what it said and keep the old list
         {
             _loading = false;
+            UpdateActions();
             Status.End(Texts.Say(Phrase.CouldNotReadAllTasks, e.Message));
             return;
         }
@@ -160,6 +165,7 @@ public partial class TasksPage : UserControl, IToolPage
         ShowAllShield.Visibility = Visibility.Collapsed;
         AutomationProperties.SetName(ShowAllButton, ShowAllText.Text);
         Show();
+        UpdateActions();
     }
 
     /// <summary>Goes back to the tasks that Windows lists for this user without rights.</summary>
@@ -343,18 +349,20 @@ public partial class TasksPage : UserControl, IToolPage
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            TryDelete(file);
             Strip.Show(Texts.Say(Phrase.CouldNotSaveCopy, task.Name, e.Message), new StripButton(Texts.Say(Phrase.Close), false, null));
             return;
         }
-        if (!await ChangeAsync(task, () => RightsScripts.DeleteTask(task.Path), Texts.Say(Phrase.TaskDeletedDone, task.Name, file), x => null))
-            TryDelete(file);   // nothing was deleted, so the copy is not needed
+        // only a No is certain to have left the task alone; after any other failure the copy may be all that is left of it
+        if (await ChangeAsync(task, () => RightsScripts.DeleteTask(task.Path), Texts.Say(Phrase.TaskDeletedDone, task.Name, file), x => null) == RightsOutcome.Cancelled)
+            TryDelete(file);
     }
 
     /// <summary>Runs one change: Windows' question, then the script. Then it reads the tasks again and says how it went.</summary>
     /// <param name="after">What the task looks like after the change; none when it is gone. Used when all tasks are shown, because
     /// reading them again would ask Windows again.</param>
-    /// <returns>True when the change was made.</returns>
-    private async Task<bool> ChangeAsync(TaskEntry task, Func<string> script, string done, Func<TaskEntry, TaskEntry?> after)
+    /// <returns>How it went.</returns>
+    private async Task<RightsOutcome> ChangeAsync(TaskEntry task, Func<string> script, string done, Func<TaskEntry, TaskEntry?> after)
     {
         _busy = true;
         UpdateActions();
@@ -373,13 +381,13 @@ public partial class TasksPage : UserControl, IToolPage
         {
             UpdateActions();
             Status.End(Texts.Say(Phrase.AnsweredNo));
-            return false;
+            return outcome;
         }
         if (outcome != RightsOutcome.Done)
         {
             UpdateActions();
             Status.End(Refusal(task, outcome, code));
-            return false;
+            return outcome;
         }
         bool read = true;
         if (_showingAll)
@@ -392,7 +400,7 @@ public partial class TasksPage : UserControl, IToolPage
             read = await ReadAsync();   // the tasks as Windows has them now; the picked one stays picked
         }
         Status.End(done + (read ? "" : " " + Status.Text));
-        return true;
+        return outcome;
     }
 
     /// <summary>Windows' refusal in plain words.</summary>
