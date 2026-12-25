@@ -203,7 +203,18 @@ public class TasksTests
             Directory.CreateDirectory(Folder);
             Page = new TasksPage(false, () => { Reads++; return (tasks ?? Several)(); })
             {
-                Elevate = script => { Scripts.Add(script); return Task.FromResult(Answer); },
+                Elevate = script =>
+                {
+                    Scripts.Add(script);
+                    // "show all tasks": Windows' PowerShell, made up, leaves the copy where the real script would, for the page to move out
+                    if (Answer == 0 && script.Contains("WriteStartElement('Tasks')"))
+                    {
+                        string staging = EventsPage.StagingFolder(DataOf(script)[0]);
+                        Directory.CreateDirectory(staging);
+                        File.WriteAllText(Path.Combine(staging, "tasks.xml"), "");
+                    }
+                    return Task.FromResult(Answer);
+                },
                 Settings = new SpokeSettings(Path.Combine(Folder, "settings.json")),
                 AskFolder = () => Chosen,
                 CopyFolder = Path.Combine(Folder, "copy"),
