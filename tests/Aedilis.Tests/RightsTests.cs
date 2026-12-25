@@ -41,7 +41,7 @@ public class RightsTests
         (n => RightsScripts.SetTaskEnabled(n, true), false),
         (n => RightsScripts.SetTaskEnabled(n, false), false),
         (n => RightsScripts.DeleteTask(n), false),
-        (n => RightsScripts.ListAllTasks(n), false),
+        (n => RightsScripts.ListAllTasks(n, UserSid), false),
         (n => RightsScripts.RegisterTask(n, "<Task />", true, "SYSTEM", 5), false),
         (n => RightsScripts.RegisterTask(@"\x", "<Task />", false, n, 3), false),
         (n => RightsScripts.SetStartup(n, StartKind.Automatic), true),
@@ -211,14 +211,13 @@ public class RightsTests
     }
 
     [Fact]
-    public void The_longest_task_path_and_a_long_file_path_still_fit_one_question()
+    public void The_longest_task_path_still_fits_one_question_and_so_does_the_copy_of_all_tasks()
     {
         string path = @"\" + new string('é', 238);   // a task's folder and name together: Windows allows 238 characters
-        string file = Path.Combine(Path.GetTempPath(), new string('é', 100), "Spoke-Aedilis", Guid.NewGuid().ToString("N") + ".xml");
         foreach (string script in new[]
                  {
                      RightsScripts.RunTask(path), RightsScripts.EndTask(path), RightsScripts.SetTaskEnabled(path, false), RightsScripts.DeleteTask(path),
-                     RightsScripts.ListAllTasks(file),
+                     RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), UserSid),
                  })
             Assert.True(RightsScripts.CommandLine(script).Length <= RightsScripts.MaxCommandLine, script.Length.ToString());
     }
@@ -305,20 +304,24 @@ public class RightsTests
     [Fact]
     public void The_copy_of_all_tasks_holds_at_least_every_task_that_a_plain_user_may_read()
     {
-        string file = Path.Combine(Path.GetTempPath(), Ghost + Guid.NewGuid().ToString("N") + ".xml");
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
         try
         {
-            Assert.Equal(0, RunPlain(RightsScripts.ListAllTasks(file)));
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Ghost + Guid.NewGuid().ToString("N");
+            string script = Redirected(RightsScripts.ListAllTasks(stagingId, UserSid), own.FullName);
+            Assert.Equal(0, RunPlain(script));
+            string file = Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "tasks.xml");
             var copy = Aedilis.Engine.Tasks.TaskReader.ReadCopy(file);
-            var own = Aedilis.Engine.Tasks.TaskReader.Read();
+            var ownTasks = Aedilis.Engine.Tasks.TaskReader.Read();
             Assert.NotEmpty(copy);
             // XML's reader turns a line break into \n, so the two are compared as that
-            Assert.All(own, t => Assert.Contains(copy, c => c.Path == t.Path && c.Xml == t.Xml.Replace("\r\n", "\n") && c.State == t.State));
-            Assert.NotEqual(0, RunPlain(RightsScripts.ListAllTasks(file)));   // it will not write over the file
+            Assert.All(ownTasks, t => Assert.Contains(copy, c => c.Path == t.Path && c.Xml == t.Xml.Replace("\r\n", "\n") && c.State == t.State));
+            Assert.NotEqual(0, RunPlain(script));   // it will not write over the file
         }
         finally
         {
-            if (File.Exists(file)) File.Delete(file);
+            work.Delete(true);
         }
     }
 
