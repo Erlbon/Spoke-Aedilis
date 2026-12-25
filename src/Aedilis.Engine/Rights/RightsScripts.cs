@@ -1,3 +1,5 @@
+using System.IO;
+using System.IO.Compression;
 using System.Text;
 using Aedilis.Engine.Services;
 
@@ -43,6 +45,10 @@ public static class RightsScripts
     private const string TaskTail =
         "}catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};$n=$e.HResult;" +
         "if(($n -band 0xFFFF0000) -eq 0x80070000){$n=$n -band 0xFFFF};if(-not $n){$n=1};exit $n};exit 0";
+
+    // the text that was compressed (Deflate) and then put in base64, so that a whole task fits the command line
+    internal const string Inflater =
+        "$z={[IO.StreamReader]::new([IO.Compression.DeflateStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String($args[0])),[IO.Compression.CompressionMode]::Decompress),[Text.Encoding]::UTF8).ReadToEnd()};";
 
     // the task whose path was given, found from the root folder
     private const string FindTask = "$t=$s.GetFolder($r).GetTask(";
@@ -118,6 +124,16 @@ public static class RightsScripts
         TaskHead + "$p=" + Data(path) + ";$i=$p.LastIndexOf($r,[StringComparison]::Ordinal);" +
         "$s.GetFolder($(if($i -gt 0){$p.Substring(0,$i)}else{$r})).DeleteTask($p.Substring($i+1),0)" + TaskTail;
 
+    /// <summary>Makes a task from its XML, or, when <paramref name="create"/> is false, replaces the one that is there. The XML travels
+    /// compressed on the command line, never in a file that the user could swap between Windows' question and the run; a task that does
+    /// not fit is refused with <see cref="RightsTooBigException"/> when the line is made. <paramref name="userId"/> and
+    /// <paramref name="logon"/> (3: the signed-in user's session, 5: a service account such as SYSTEM) are what Windows needs besides the XML.
+    /// A folder that is not there is made.</summary>
+    public static string RegisterTask(string path, string xml, bool create, string userId, int logon) =>
+        TaskHead + Inflater + "$x=(& $z '" + Deflated(xml) + "');$p=" + Data(path) + ";$i=$p.LastIndexOf($r,[StringComparison]::Ordinal);" +
+        "$g=$(if($i -gt 0){$p.Substring(0,$i)}else{$r});try{$f=$s.GetFolder($g)}catch{$f=$s.GetFolder($r).CreateFolder($g)};" +
+        "$null=$f.RegisterTask($p.Substring($i+1),$x," + (create ? 2 : 4) + "," + Data(userId) + ",$null," + logon + ",$null)" + TaskTail;
+
     /// <summary>Writes every task of this PC, the ones that only an administrator may see too, into a new XML file that the Spoke reads
     /// without rights: a <c>&lt;Tasks&gt;</c> with a <c>&lt;T&gt;</c> for each, holding in this order the path, state number, last run, last result,
     /// next run, description, author, account, run level and the task's own XML. Windows will not write over a file, so
@@ -144,6 +160,14 @@ public static class RightsScripts
     private static string Data(string value) => "(& $d '" + Base64(value) + "')";
 
     private static string Base64(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
+    private static string Deflated(string value)
+    {
+        using var packed = new MemoryStream();
+        using (var deflate = new DeflateStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
+            deflate.Write(Encoding.UTF8.GetBytes(value));
+        return Convert.ToBase64String(packed.ToArray());
+    }
 
     private static void RequireNameForSc(string name)
     {

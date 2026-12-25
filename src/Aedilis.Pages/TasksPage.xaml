@@ -11,6 +11,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -43,11 +44,17 @@
                 <Button x:Name="ShowAllButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,0" AutomationProperties.Name="{pages:Say ShowAllTasks}">
                     <StackPanel Orientation="Horizontal"><TextBlock x:Name="ShowAllText" Text="{pages:Say ShowAllTasks}" /><look:Shield x:Name="ShowAllShield" /></StackPanel>
                 </Button>
+                <Button x:Name="NewButton" Style="{DynamicResource RodaButton}" Content="{pages:Say NewTask}" Padding="12,3" Margin="0,0,8,0" />
+                <Button x:Name="EditButton" Style="{DynamicResource RodaButton}" Content="{pages:Say EditTask}" Padding="12,3" Margin="0,0,8,0" />
+                <Button x:Name="ImportButton" Style="{DynamicResource RodaButton}" Content="{pages:Say ImportTask}" Padding="12,3" Margin="0,0,8,0" />
                 <Button x:Name="OpenToolButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenWindowsTasks}" Padding="12,3" />
             </StackPanel>
         </WrapPanel>
 
-        <Grid Grid.Row="2">
+        <!-- The question before a task is made, saved or imported, and why a task cannot be edited here -->
+        <pages:ChangeStrip x:Name="AskStrip" Grid.Row="2" />
+
+        <Grid Grid.Row="3">
             <Grid.RowDefinitions>
                 <RowDefinition Height="5*" MinHeight="120" />
                 <RowDefinition Height="Auto" />
@@ -177,10 +184,11 @@
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>
+                    <pages:TaskFormPanel x:Name="Form" Grid.RowSpan="2" Visibility="Collapsed" />
                 </Grid>
             </look:CutBorder>
         </Grid>
 
-        <look:WaitLine x:Name="Status" Grid.Row="3" Margin="2,10,0,0" />
+        <look:WaitLine x:Name="Status" Grid.Row="4" Margin="2,10,0,0" />
     </Grid>
 </UserControl>

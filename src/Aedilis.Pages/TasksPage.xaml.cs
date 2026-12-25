@@ -5,6 +5,8 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Xml;
+using System.Xml.Linq;
 using Aedilis.Engine;
 using Aedilis.Engine.Rights;
 using Aedilis.Engine.Tasks;
@@ -48,8 +50,13 @@ public partial class TasksPage : UserControl, IToolPage
         EnableButton.Click += (_, _) => AskEnable();
         DeleteButton.Click += (_, _) => AskDelete();
         ShowAllButton.Click += async (_, _) => await (_showingAll ? ShowMineAsync() : ShowAllAsync());
-        Strip.Closed = () => List.Focus();
-        Strip.Started = work => Changed = work;
+        NewButton.Click += (_, _) => OpenForm(null, null);
+        EditButton.Click += (_, _) => AskEdit();
+        ImportButton.Click += (_, _) => AskImport();
+        Form.Saved = AskSaveForm;
+        Form.Cancelled = CloseForm;
+        Strip.Closed = AskStrip.Closed = () => List.Focus();
+        Strip.Started = AskStrip.Started = work => Changed = work;
         CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading && !_busy));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => PageParts.Copy(DetailsText(Picked!), Status), (_, e) => e.CanExecute = Picked != null));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.SaveAs, async (_, _) => await SaveListWithDialogAsync(), (_, e) => e.CanExecute = List.Items.Count > 0));
@@ -75,6 +82,12 @@ public partial class TasksPage : UserControl, IToolPage
 
     /// <summary>Asks the user for a folder; none when the box is closed.</summary>
     public Func<string?> AskFolder { get; set; } = () => PageParts.AskFolder(Phrase.ChooseFolderTitle);
+
+    /// <summary>Asks the user for a task file to import; none when the box is closed.</summary>
+    public Func<string?> AskImportFile { get; set; } = () => PageParts.AskOpenFile(Phrase.ImportTaskTitle, Phrase.ExportTaskFilter);
+
+    /// <summary>The user who is signed in: the account that a task made here runs as.</summary>
+    public TaskUser User { get; set; } = TaskUser.Current();
 
     /// <summary>Deletes the copies of all tasks that an earlier run left behind because it was ended by force.</summary>
     public static void DeleteLeftoverCopies(string folder)
@@ -259,11 +272,12 @@ public partial class TasksPage : UserControl, IToolPage
 
     private void ShowDetails()
     {
-        bool picked = Picked != null;
+        bool picked = Picked != null, plain = !Form.IsOpen;
         Strip.Hide();
-        PickHint.Visibility = picked ? Visibility.Collapsed : Visibility.Visible;
-        Details.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
-        Actions.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        AskStrip.Hide();
+        PickHint.Visibility = !picked && plain ? Visibility.Visible : Visibility.Collapsed;
+        Details.Visibility = picked && plain ? Visibility.Visible : Visibility.Collapsed;
+        Actions.Visibility = picked && plain ? Visibility.Visible : Visibility.Collapsed;
         UpdateActions();
         if (Picked is not { } task) return;
         DetailTitle.Text = task.Name;
@@ -292,7 +306,10 @@ public partial class TasksPage : UserControl, IToolPage
         DisableButton.IsEnabled = idle && t!.State != TaskRunState.Disabled;
         EnableButton.IsEnabled = idle && t!.State == TaskRunState.Disabled;
         DeleteButton.IsEnabled = idle;
-        ShowAllButton.IsEnabled = !_loading && !_busy;
+        EditButton.IsEnabled = idle;
+        bool free = !_loading && !_busy;
+        NewButton.IsEnabled = ImportButton.IsEnabled = free && !Form.IsOpen;   // a form that is open is finished or cancelled first: another task closing it would lose what was typed
+        Form.SaveButton.IsEnabled = ShowAllButton.IsEnabled = free;
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -373,11 +390,147 @@ public partial class TasksPage : UserControl, IToolPage
             TryDelete(file);
     }
 
+    // ---- make, edit and import: the task's XML goes to Windows in one script, after the page has said what it will run ----
+
+    private TaskEntry? _editing;
+
+    private void OpenForm(TaskForm? form, TaskEntry? editing)
+    {
+        _editing = editing;
+        Form.Open(form, editing != null);
+        ShowDetails();
+    }
+
+    private void CloseForm()
+    {
+        Form.Close();
+        _editing = null;
+        ShowDetails();
+        List.Focus();
+    }
+
+    private void AskEdit()
+    {
+        if (Picked is not { } task) return;
+        var (fit, form) = TaskXml.Read(task, User);
+        if (fit == TaskFit.Fits)
+        {
+            OpenForm(form, task);
+            return;
+        }
+        var why = fit switch
+        {
+            TaskFit.MicrosoftFolder => Phrase.CannotEditMicrosoft,
+            TaskFit.NotOneProgram => Phrase.CannotEditShape,
+            TaskFit.Account => Phrase.CannotEditAccount,
+            _ => Phrase.CannotEditTrigger,
+        };
+        AskStrip.Show(Texts.Say(why, task.Name), OpenToolButtonFor(), new StripButton(Texts.Say(Phrase.Close), false, null));
+    }
+
+    private StripButton OpenToolButtonFor() => new(Texts.Say(Phrase.OpenWindowsTasks), false, () =>
+    {
+        OpenTool(WindowsTools.TaskScheduler);
+        return Task.CompletedTask;
+    });
+
+    private void AskSaveForm()
+    {
+        if (Form.TryRead(out var form) is { } problem)
+        {
+            Status.End(problem);
+            return;
+        }
+        var editing = _editing;
+        string xml = editing == null ? TaskXml.Make(form!, User, DateTime.Today) : TaskXml.Edit(editing.Xml, form!, DateTime.Today);
+        var document = XDocument.Parse(xml);
+        AskRegister(form!.Path, form.Name, document, create: editing == null, editing == null ? Phrase.CreateTaskQuestion : Phrase.SaveTaskQuestion,
+            Texts.Say(editing == null ? Phrase.CreateTask : Phrase.SaveChanges), editing == null ? Phrase.TaskCreatedDone : Phrase.TaskSavedDone);
+    }
+
+    private void AskImport()
+    {
+        if (AskImportFile() is not { } file) return;
+        string shown = Path.GetFileName(file);
+        string name = string.Concat(Path.GetFileNameWithoutExtension(file).Select(c => @"\/:*?""<>|".Contains(c) || char.IsControl(c) ? '-' : c)).Trim();
+        XDocument document;
+        try
+        {
+            if (new FileInfo(file).Length > 64 * 1024)
+            {
+                Status.End(Texts.Say(Phrase.TaskTooBig, shown));
+                return;
+            }
+            document = TaskXml.Load(File.ReadAllText(file));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Status.End(Texts.Say(Phrase.ImportCouldNotRead, shown, e.Message));
+            return;
+        }
+        catch (XmlException e)
+        {
+            Status.End(Texts.Say(Phrase.ImportNotTask, shown, e.Message));
+            return;
+        }
+        if (name.Length == 0 || name is "." or "..")
+            name = "Task";
+        AskRegister(@"\" + name, name, document, create: true, Phrase.ImportTaskQuestion, Texts.Say(Phrase.ImportTask).TrimEnd('.'), Phrase.TaskImportedDone);
+    }
+
+    /// <summary>Says what the task will run, as whom and when (read out of the very XML that will be sent), and asks Windows once.</summary>
+    private void AskRegister(string path, string name, XDocument document, bool create, Phrase question, string button, Phrase done)
+    {
+        if (TaskXml.Account(document, User) is not { } account)
+        {
+            AskStrip.Show(Texts.Say(Phrase.ImportAccount, name), OpenToolButtonFor(), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
+        string script = RightsScripts.RegisterTask(path, document.Root!.ToString(SaveOptions.DisableFormatting), create, account.UserId, account.Logon);
+        try
+        {
+            RightsScripts.CommandLine(script);   // too long for one question to Windows: refused before anything is asked
+        }
+        catch (RightsTooBigException)
+        {
+            AskStrip.Show(Texts.Say(Phrase.TaskTooBig, name), OpenToolButtonFor(), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
+        string what, when;
+        try
+        {
+            var actions = TaskDefinition.Actions(document, id => id);
+            var triggers = TaskDefinition.Triggers(document);
+            what = actions.Count == 0 ? Texts.Say(Phrase.None) : string.Join("; ", actions.Select(TaskWords.Action));
+            when = triggers.Count == 0 ? Texts.Say(Phrase.WhenNone) : string.Join("; ", triggers.Select(TaskWords.Trigger));
+        }
+        catch (Exception e) when (e is FormatException or ArgumentException or OverflowException or XmlException)   // a file that is XML but not a task Windows would take
+        {
+            Status.End(Texts.Say(Phrase.ImportNotTask, name, e.Message));
+            return;
+        }
+        string who = Texts.Say(account.Logon == 5 ? Phrase.AsSystem : Phrase.AsYou);
+        if (account.Logon != 5 && TaskXml.HighestRights(document)) who = Texts.Say(Phrase.WithHighestRights, who);
+        AskStrip.Show(
+            Texts.Say(question, path, what, who, when),
+            new StripButton(button, true, () => RegisterAsync(name, script, Texts.Say(done, path))), Cancel);
+    }
+
+    private async Task RegisterAsync(string name, string script, string done)
+    {
+        if (await ChangeAsync(name, () => script, done, null) == RightsOutcome.Done) CloseForm();
+    }
+
     /// <summary>Runs one change: Windows' question, then the script. Then it reads the tasks again and says how it went.</summary>
     /// <param name="after">What the task looks like after the change; none when it is gone. Used when all tasks are shown, because
     /// reading them again would ask Windows again.</param>
     /// <returns>How it went.</returns>
-    private async Task<RightsOutcome> ChangeAsync(TaskEntry task, Func<string> script, string done, Func<TaskEntry, TaskEntry?> after)
+    private Task<RightsOutcome> ChangeAsync(TaskEntry task, Func<string> script, string done, Func<TaskEntry, TaskEntry?> after) =>
+        ChangeAsync(task.Name, script, done, all => all.Select(t => t.Path == task.Path ? after(t) : t).OfType<TaskEntry>().ToList());
+
+    /// <param name="whenShowingAll">The list with the change applied, for when all tasks are shown; none when the page cannot tell what
+    /// the list looks like now (a task that was made).</param>
+    private async Task<RightsOutcome> ChangeAsync(string name, Func<string> script, string done, Func<IReadOnlyList<TaskEntry>, IReadOnlyList<TaskEntry>>? whenShowingAll)
     {
         _busy = true;
         UpdateActions();
@@ -401,13 +554,18 @@ public partial class TasksPage : UserControl, IToolPage
         if (outcome != RightsOutcome.Done)
         {
             UpdateActions();
-            Status.End(Refusal(task, outcome, code));
+            Status.End(Refusal(name, outcome, code));
             return outcome;
         }
         bool read = true;
+        if (_showingAll && whenShowingAll == null)
+        {
+            Status.End(done + " " + Texts.Say(Phrase.RefreshToSee));
+            return outcome;
+        }
         if (_showingAll)
         {
-            _all = _all.Select(t => t.Path == task.Path ? after(t) : t).OfType<TaskEntry>().ToList();
+            _all = whenShowingAll!(_all);
             Show();
         }
         else
@@ -419,13 +577,14 @@ public partial class TasksPage : UserControl, IToolPage
     }
 
     /// <summary>Windows' refusal in plain words.</summary>
-    private string Refusal(TaskEntry task, RightsOutcome outcome, int code) => outcome switch
+    private static string Refusal(string name, RightsOutcome outcome, int code) => outcome switch
     {
-        RightsOutcome.AccessDenied => Texts.Say(Phrase.RefusedTaskAccess, task.Name) + " " + Texts.Say(Phrase.WindowsError, code),
-        RightsOutcome.NotFound => Texts.Say(Phrase.RefusedTaskGone, task.Name),
-        RightsOutcome.TaskDisabled => Texts.Say(Phrase.RefusedTaskDisabled, task.Name),
+        RightsOutcome.AccessDenied => Texts.Say(Phrase.RefusedTaskAccess, name) + " " + Texts.Say(Phrase.WindowsError, code),
+        RightsOutcome.NotFound => Texts.Say(Phrase.RefusedTaskGone, name),
+        RightsOutcome.TaskDisabled => Texts.Say(Phrase.RefusedTaskDisabled, name),
+        RightsOutcome.AlreadyExists => Texts.Say(Phrase.RefusedTaskExists, name),
         RightsOutcome.NoReason => Texts.Say(Phrase.RefusedTaskNoReason),
-        _ => Texts.Say(Phrase.RefusedOther, task.Name, Words(code)),
+        _ => Texts.Say(Phrase.RefusedOther, name, Words(code)),
     };
 
     // Task Scheduler's own errors are whole HRESULTs (negative numbers); Windows has no words for them, so the number is shown

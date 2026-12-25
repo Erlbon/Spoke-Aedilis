@@ -62,6 +62,13 @@ internal static class PageParts
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
+    /// <summary>Asks which file to open; null when the user cancels.</summary>
+    public static string? AskOpenFile(Phrase title, Phrase filter)
+    {
+        var dialog = new OpenFileDialog { Title = Texts.Say(title), Filter = Texts.Say(filter), CheckFileExists = true };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
     public static string? AskFolder(Phrase title)
     {
         var dialog = new OpenFolderDialog { Title = Texts.Say(title) };

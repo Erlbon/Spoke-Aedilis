@@ -41,6 +41,8 @@ public class RightsTests
         (n => RightsScripts.SetTaskEnabled(n, false), false),
         (n => RightsScripts.DeleteTask(n), false),
         (n => RightsScripts.ListAllTasks(n), false),
+        (n => RightsScripts.RegisterTask(n, "<Task />", true, "SYSTEM", 5), false),
+        (n => RightsScripts.RegisterTask(@"\x", "<Task />", false, n, 3), false),
         (n => RightsScripts.SetStartup(n, StartKind.Automatic), true),
         (n => RightsScripts.SetStartup(n, StartKind.AutomaticDelayed), true),
         (n => RightsScripts.SetStartup(n, StartKind.Manual), true),
@@ -279,6 +281,7 @@ public class RightsTests
     [InlineData(-2147216602, RightsOutcome.TaskDisabled)]   // 0x80041326
     [InlineData(1223, RightsOutcome.Cancelled)]
     [InlineData(5, RightsOutcome.AccessDenied)]
+    [InlineData(183, RightsOutcome.AlreadyExists)]
     [InlineData(1051, RightsOutcome.OthersNeedIt)]
     [InlineData(1053, RightsOutcome.NoAnswer)]
     [InlineData(1056, RightsOutcome.AlreadyInState)]
