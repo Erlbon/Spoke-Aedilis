@@ -135,11 +135,7 @@
                          words or a result stands in the strip above the buttons. -->
                     <StackPanel x:Name="Actions" Grid.Row="1" Margin="14,0,14,10" Visibility="Collapsed">
                         <StackPanel Style="{DynamicResource DoubleRule}" Margin="0,0,0,8"><Border /><Border Margin="0,1,0,0" /></StackPanel>
-                        <StackPanel x:Name="ChangeBox" Visibility="Collapsed" Margin="0,0,0,8">
-                            <TextBox x:Name="ChangeText" Style="{DynamicResource ReadOnlyText}" AutomationProperties.LiveSetting="Polite"
-                                     AutomationProperties.Name="{pages:Say ColMessage}" />
-                            <WrapPanel x:Name="ChangeButtons" Margin="0,8,0,0" />
-                        </StackPanel>
+                        <pages:ChangeStrip x:Name="Strip" />
                         <WrapPanel>
                             <Button x:Name="StartButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say Start}">
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say Start}" /><look:Shield /></StackPanel>

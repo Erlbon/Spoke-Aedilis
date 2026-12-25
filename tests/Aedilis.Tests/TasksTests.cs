@@ -1,5 +1,7 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Aedilis.Engine;
 using Aedilis.Engine.Tasks;
 using Aedilis.Pages;
 
@@ -181,6 +183,207 @@ public class TasksTests
         Assert.Equal("Could not read the tasks: the service is off", page.Status.Text);
         Assert.Equal(6, page.Shown.Count);
     });
+
+    // ---- the changes: nothing here asks Windows anything; Elevate gives made-up answers and records the scripts ----
+
+    private sealed class Changes : IDisposable
+    {
+        public readonly string Folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        public readonly List<string> Scripts = [];
+        public int Reads, Answer;
+        public string? Chosen;
+        public TasksPage Page = null!;
+
+        public Changes(Func<IReadOnlyList<TaskEntry>>? tasks = null)
+        {
+            Directory.CreateDirectory(Folder);
+            Page = new TasksPage(false, () => { Reads++; return (tasks ?? Several)(); })
+            {
+                Elevate = script => { Scripts.Add(script); return Task.FromResult(Answer); },
+                Settings = new SpokeSettings(Path.Combine(Folder, "settings.json")),
+                AskFolder = () => Chosen,
+                CopyFolder = Path.Combine(Folder, "copy"),
+            };
+        }
+
+        public async Task Pick(string name)
+        {
+            await Page.LoadAsync();
+            Page.List.SelectedItem = Page.List.Items.OfType<object>().First(r => r.ToString()!.StartsWith(name + ","));
+        }
+
+        public static IReadOnlyList<string> DataOf(string script) =>
+            Regex.Matches(script, @"\(& \$d '([A-Za-z0-9+/=]*)'\)").Select(m => Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value))).ToList();
+
+        public void Dispose() => Directory.Delete(Folder, true);
+    }
+
+    [Fact]
+    public Task The_buttons_follow_the_state_of_the_picked_task() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        await c.Pick("Backup");   // Ready
+        Assert.Equal([true, false, true, false, true], Enabled(c.Page));
+        await c.Pick("Update");   // Running
+        Assert.Equal([false, true, true, false, true], Enabled(c.Page));
+        await c.Pick("Old job");   // Disabled
+        Assert.Equal([false, false, false, true, true], Enabled(c.Page));
+    });
+
+    private static bool[] Enabled(TasksPage p) => [p.RunNowButton.IsEnabled, p.EndButton.IsEnabled, p.DisableButton.IsEnabled, p.EnableButton.IsEnabled, p.DeleteButton.IsEnabled];
+
+    [Fact]
+    public Task Run_now_asks_first_and_runs_the_one_task_when_told_to() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        await c.Pick("Backup");
+        PageActions.Click(c.Page.RunNowButton);
+        Assert.Empty(c.Scripts);
+        Assert.Contains("copy.exe /all", c.Page.Strip.Text);   // the program is shown before anything is asked of Windows
+
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        await c.Page.Changed;
+
+        Assert.Equal([@"\Backup"], Changes.DataOf(Assert.Single(c.Scripts)));
+        Assert.Equal("Started Backup.", c.Page.Status.Text);
+        Assert.Equal(2, c.Reads);   // read again after the change
+    });
+
+    [Fact]
+    public Task Disable_asks_only_for_a_task_in_Microsofts_own_folder_and_enable_never() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        await c.Pick("Office");   // \Microsoft\Office
+        PageActions.Click(c.Page.DisableButton);
+        Assert.Empty(c.Scripts);
+        Assert.Contains("Microsoft's own", c.Page.Strip.Text);
+        PageActions.Click(c.Page.Strip.ShownButtons[1]);   // Cancel
+        Assert.Empty(c.Scripts);
+
+        await c.Pick("Update");
+        PageActions.Click(c.Page.DisableButton);
+        await c.Page.Changed;
+        Assert.Equal([@"\Vendor\Update"], Changes.DataOf(Assert.Single(c.Scripts)));
+        Assert.Contains("$false", c.Scripts[0]);
+        Assert.Equal("Update is disabled: no trigger starts it.", c.Page.Status.Text);
+
+        await c.Pick("Old job");
+        PageActions.Click(c.Page.EnableButton);
+        await c.Page.Changed;
+        Assert.Contains("$true", c.Scripts[1]);
+    });
+
+    [Fact]
+    public Task Answering_No_to_Windows_changes_and_reads_nothing_and_a_refusal_is_said_in_words() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        await c.Pick("Update");
+        c.Answer = 1223;
+        PageActions.Click(c.Page.DisableButton);
+        await c.Page.Changed;
+        Assert.Equal("You answered No to Windows' question. Nothing was changed.", c.Page.Status.Text);
+        Assert.Equal(1, c.Reads);
+
+        c.Answer = 2;
+        PageActions.Click(c.Page.DisableButton);
+        await c.Page.Changed;
+        Assert.Equal("Update is not there any more. Refresh the list.", c.Page.Status.Text);
+
+        c.Answer = unchecked((int)0x80041310);
+        PageActions.Click(c.Page.DisableButton);
+        await c.Page.Changed;
+        Assert.Equal("Task Scheduler will not run Update while it is disabled. Enable it first.", c.Page.Status.Text);
+        Assert.Equal(1, c.Reads);
+    });
+
+    [Fact]
+    public Task Delete_saves_the_task_as_XML_first_and_deletes_only_when_that_worked() => UiThread.Run(async () =>
+    {
+        const string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task>ø</Task>";
+        using var c = new Changes(() => [Made("Old job", @"\Vendor") with { Xml = xml }, Made("Other")]);
+        await c.Pick("Old job");
+
+        PageActions.Click(c.Page.DeleteButton);   // no folder chosen yet: it asks for one, and nothing is deleted
+        Assert.Contains("Choose the folder", c.Page.Strip.Text);
+        c.Chosen = null;
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        await c.Page.Changed;
+        Assert.Contains("Choose the folder", c.Page.Strip.Text);   // the box was closed without a folder: still asking
+
+        c.Chosen = Path.Combine(c.Folder, "copies");
+        Directory.CreateDirectory(c.Chosen);
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        Assert.Equal(c.Chosen, c.Page.Settings.TaskBackupFolder);
+        Assert.Contains(c.Chosen, c.Page.Strip.Text);
+        Assert.Empty(c.Scripts);
+
+        // the folder disappears between the question and the answer: the copy cannot be saved, so the task is not deleted
+        Directory.Delete(c.Chosen);
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        await c.Page.Changed;
+        Assert.Empty(c.Scripts);
+        Assert.StartsWith("Could not save a copy of Old job", c.Page.Strip.Text);
+
+        Directory.CreateDirectory(c.Chosen);
+        PageActions.Click(c.Page.DeleteButton);
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        await c.Page.Changed;
+        string copy = Assert.Single(Directory.GetFiles(c.Chosen));
+        Assert.Equal("ø", XDocument.Load(copy).Root!.Value);
+        Assert.StartsWith("Vendor-Old job-", Path.GetFileName(copy));
+        Assert.Equal([@"\Vendor\Old job"], Changes.DataOf(Assert.Single(c.Scripts)));
+        Assert.Equal($"Deleted Old job. A copy is in {copy}.", c.Page.Status.Text);
+
+        // Windows answered No: the task stays, and so the copy that was made for the delete goes
+        c.Answer = 1223;
+        PageActions.Click(c.Page.DeleteButton);
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        await c.Page.Changed;
+        Assert.Equal(copy, Assert.Single(Directory.GetFiles(c.Chosen)));
+    });
+
+    [Fact]
+    public Task Show_all_tasks_lists_them_from_a_copy_and_Refresh_asks_again() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        var hidden = Made("Hidden one", @"\Microsoft\Windows\Secret", TaskRunState.Ready);
+        c.Page.ReadCopy = _ => [.. Several(), hidden];
+        await c.Page.LoadAsync();
+
+        c.Answer = 1223;
+        PageActions.Click(c.Page.ShowAllButton);
+        await Until(() => c.Scripts.Count == 1);
+        Assert.Equal(6, c.Page.Shown.Count);   // answered No: the list stays
+
+        c.Answer = 0;
+        PageActions.Click(c.Page.ShowAllButton);
+        await Until(() => c.Page.Shown.Count == 7);
+        Assert.Equal(2, c.Scripts.Count);
+        Assert.StartsWith("7 tasks", c.Page.Status.Text);
+        Assert.Equal("Show only what Windows lists for me", c.Page.ShowAllText.Text);
+        Assert.Empty(Directory.GetFiles(c.Page.CopyFolder));   // the copy is not kept
+
+        c.Page.List.SelectedItem = c.Page.List.Items.OfType<object>().First(r => r.ToString()!.StartsWith("Update,"));
+        await c.Page.LoadAsync();   // what Refresh does
+        Assert.Equal(3, c.Scripts.Count);
+
+        // a change while all are shown does not ask Windows for the list again
+        PageActions.Click(c.Page.DisableButton);
+        await c.Page.Changed;
+        Assert.Equal(4, c.Scripts.Count);
+        Assert.Equal(7, c.Page.Shown.Count);
+        Assert.Equal(TaskRunState.Disabled, c.Page.Shown.Single(t => t.Name == "Update").State);
+
+        PageActions.Click(c.Page.ShowAllButton);   // back to what Windows lists
+        await Until(() => c.Page.Shown.Count == 6);
+        Assert.Equal(4, c.Scripts.Count);
+    });
+
+    private static async Task Until(Func<bool> done)
+    {
+        for (int i = 0; i < 200 && !done(); i++) await Task.Delay(25);
+        Assert.True(done());
+    }
 
     [Fact]
     public Task Every_control_has_a_name_in_both_languages() => UiThread.Run(async () =>

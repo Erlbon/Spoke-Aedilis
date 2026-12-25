@@ -225,18 +225,18 @@ public class ServicesPageTests
         PageActions.Click(page.StopButton);
 
         Assert.Empty(windows.Scripts);
-        Assert.Contains("Print Spooler", page.ChangeText.Text);
-        Assert.Contains("Printer Extensions and Notifications", page.ChangeText.Text);
-        Assert.DoesNotContain("Fax", page.ChangeText.Text);   // stopped already: not touched
-        Same([Texts.Say(Phrase.StopAll, 3), Texts.Say(Phrase.Cancel)], Names(page.StripButtons));
+        Assert.Contains("Print Spooler", page.Strip.Text);
+        Assert.Contains("Printer Extensions and Notifications", page.Strip.Text);
+        Assert.DoesNotContain("Fax", page.Strip.Text);   // stopped already: not touched
+        Same([Texts.Say(Phrase.StopAll, 3), Texts.Say(Phrase.Cancel)], Names(page.Strip.ShownButtons));
 
-        PageActions.Click(page.StripButtons[1]);
+        PageActions.Click(page.Strip.ShownButtons[1]);
         await page.Changed;
         Assert.Empty(windows.Scripts);
-        Assert.Equal(Visibility.Collapsed, page.ChangeBox.Visibility);
+        Assert.False(page.Strip.IsOpen);
 
         PageActions.Click(page.StopButton);
-        PageActions.Click(page.StripButtons[0]);
+        PageActions.Click(page.Strip.ShownButtons[0]);
         await page.Changed;
 
         // each service before the one it needs, the picked one last
@@ -280,8 +280,8 @@ public class ServicesPageTests
 
         PageActions.Click(page.RestartButton);
         Assert.Empty(windows.Scripts);
-        Same([Texts.Say(Phrase.RestartAll, 2), Texts.Say(Phrase.Cancel)], Names(page.StripButtons));
-        PageActions.Click(page.StripButtons[0]);
+        Same([Texts.Say(Phrase.RestartAll, 2), Texts.Say(Phrase.Cancel)], Names(page.Strip.ShownButtons));
+        PageActions.Click(page.Strip.ShownButtons[0]);
         await page.Changed;
 
         Assert.Equal(RightsScripts.Restart(["PrintNotify", "Spooler"]), Assert.Single(windows.Scripts));
@@ -315,10 +315,10 @@ public class ServicesPageTests
 
         Assert.Empty(windows.Scripts);
         Same([Texts.Say(Phrase.StartAutomatic), Texts.Say(Phrase.StartAutomaticDelayed), Texts.Say(Phrase.StartManual),
-            Texts.Say(Phrase.StartDisabled), Texts.Say(Phrase.Cancel)], Names(page.StripButtons));
-        Same([true, true, false, true, true], page.StripButtons.Select(b => b.IsEnabled));   // it is Manual now
+            Texts.Say(Phrase.StartDisabled), Texts.Say(Phrase.Cancel)], Names(page.Strip.ShownButtons));
+        Same([true, true, false, true, true], page.Strip.ShownButtons.Select(b => b.IsEnabled));   // it is Manual now
 
-        PageActions.Click(page.StripButtons[1]);
+        PageActions.Click(page.Strip.ShownButtons[1]);
         await page.Changed;
 
         Assert.Equal(RightsScripts.SetStartup("Spooler", StartKind.AutomaticDelayed), Assert.Single(windows.Scripts));
@@ -345,8 +345,8 @@ public class ServicesPageTests
         PageActions.Click(page.StartButton);
         await page.Changed;
 
-        Assert.Equal($"{Texts.Say(words, "Background Intelligent Transfer Service")} {Texts.Say(Phrase.WindowsError, code)}", page.ChangeText.Text);
-        Same([Texts.Say(Phrase.Close)], Names(page.StripButtons));
+        Assert.Equal($"{Texts.Say(words, "Background Intelligent Transfer Service")} {Texts.Say(Phrase.WindowsError, code)}", page.Strip.Text);
+        Same([Texts.Say(Phrase.Close)], Names(page.Strip.ShownButtons));
         Assert.Equal(2, reads);
         Assert.Equal("BITS", page.Picked?.Name);
     });
@@ -361,8 +361,8 @@ public class ServicesPageTests
         PageActions.Click(page.StartButton);
         await page.Changed;
 
-        Assert.Contains(RightsOutcomes.WindowsMessage(1722), page.ChangeText.Text);
-        Assert.Contains(Texts.Say(Phrase.WindowsError, 1722), page.ChangeText.Text);
+        Assert.Contains(RightsOutcomes.WindowsMessage(1722), page.Strip.Text);
+        Assert.Contains(Texts.Say(Phrase.WindowsError, 1722), page.Strip.Text);
     });
 
     [Theory]
@@ -378,7 +378,7 @@ public class ServicesPageTests
         await page.Changed;
 
         Assert.Equal(Texts.Say(Phrase.NothingToChange, "Background Intelligent Transfer Service"), page.Status.Text);
-        Assert.Equal(Visibility.Collapsed, page.ChangeBox.Visibility);
+        Assert.False(page.Strip.IsOpen);
     });
 
     [Fact]
@@ -393,7 +393,7 @@ public class ServicesPageTests
         await page.Changed;
 
         Assert.Equal(Texts.Say(Phrase.AnsweredNo), page.Status.Text);
-        Assert.Equal(Visibility.Collapsed, page.ChangeBox.Visibility);
+        Assert.False(page.Strip.IsOpen);
         Assert.Equal(1, reads);
         Assert.True(page.StartButton.IsEnabled);
     });
@@ -409,10 +409,10 @@ public class ServicesPageTests
         PageActions.Click(page.StartButton);
         await page.Changed;
 
-        Same([Texts.Say(Phrase.SetManualAndStart), Texts.Say(Phrase.Close)], Names(page.StripButtons));
+        Same([Texts.Say(Phrase.SetManualAndStart), Texts.Say(Phrase.Close)], Names(page.Strip.ShownButtons));
         Assert.Single(windows.Scripts);
 
-        PageActions.Click(page.StripButtons[0]);
+        PageActions.Click(page.Strip.ShownButtons[0]);
         await page.Changed;
 
         Assert.Equal(RightsScripts.SetManualAndStart("BITS"), windows.Scripts[1]);
@@ -427,11 +427,11 @@ public class ServicesPageTests
         Pick(page, "Spooler");
 
         PageActions.Click(page.RestartButton);
-        PageActions.Click(page.StripButtons[0]);
+        PageActions.Click(page.Strip.ShownButtons[0]);
         await page.Changed;
 
-        Assert.Equal($"{RightsOutcomes.WindowsMessage(1058)} {Texts.Say(Phrase.WindowsError, 1058)} {Texts.Say(Phrase.ChainNote, "Print Spooler")}", page.ChangeText.Text);
-        Same([Texts.Say(Phrase.Close)], Names(page.StripButtons));
+        Assert.Equal($"{RightsOutcomes.WindowsMessage(1058)} {Texts.Say(Phrase.WindowsError, 1058)} {Texts.Say(Phrase.ChainNote, "Print Spooler")}", page.Strip.Text);
+        Same([Texts.Say(Phrase.Close)], Names(page.Strip.ShownButtons));
     });
 
     [Fact]
@@ -445,12 +445,12 @@ public class ServicesPageTests
         Pick(page, "Base");
 
         PageActions.Click(page.StopButton);
-        Assert.Equal(Texts.Say(Phrase.StopAll, 81), Names(page.StripButtons)[0]);
-        PageActions.Click(page.StripButtons[0]);
+        Assert.Equal(Texts.Say(Phrase.StopAll, 81), Names(page.Strip.ShownButtons)[0]);
+        PageActions.Click(page.Strip.ShownButtons[0]);
         await page.Changed;
 
         Assert.Empty(windows.Scripts);
-        Assert.Equal(Texts.Say(Phrase.TooManyServices, "Base service"), page.ChangeText.Text);
+        Assert.Equal(Texts.Say(Phrase.TooManyServices, "Base service"), page.Strip.Text);
         Assert.True(page.StopButton.IsEnabled);
     });
 
@@ -463,11 +463,11 @@ public class ServicesPageTests
         Pick(page, "odd\"name");
 
         PageActions.Click(page.StartupButton);
-        PageActions.Click(page.StripButtons[0]);
+        PageActions.Click(page.Strip.ShownButtons[0]);
         await page.Changed;
 
         Assert.Empty(windows.Scripts);
-        Assert.Equal(Texts.Say(Phrase.NameNotPassedOn, "Odd one"), page.ChangeText.Text);
+        Assert.Equal(Texts.Say(Phrase.NameNotPassedOn, "Odd one"), page.Strip.Text);
     });
 
     [Fact]
@@ -495,9 +495,9 @@ public class ServicesPageTests
             Pick(page, "Spooler");
             Assert.Empty(PageActions.Unnamed(page));
             PageActions.Click(page.StartupButton);
-            Assert.NotEmpty(page.StripButtons);
+            Assert.NotEmpty(page.Strip.ShownButtons);
             Assert.Empty(PageActions.Unnamed(page));
-            Assert.Equal(page.ChangeText.Text, AutomationProperties.GetName(page.ChangeText));
+            Assert.Equal(page.Strip.Text, AutomationProperties.GetName(page.Strip.MessageBox));
         }
     });
 

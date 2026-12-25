@@ -62,6 +62,12 @@ internal static class PageParts
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
+    public static string? AskFolder(Phrase title)
+    {
+        var dialog = new OpenFolderDialog { Title = Texts.Say(title) };
+        return dialog.ShowDialog() == true ? dialog.FolderName : null;
+    }
+
     public static async Task SaveAsync(string file, string text, Encoding encoding, WaitLine status)
     {
         try
