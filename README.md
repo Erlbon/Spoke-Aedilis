@@ -41,7 +41,9 @@ Each change is one fixed line of Windows PowerShell that Windows' own `powershel
 question (UAC), once for each change; the exit code that comes back is the Windows error number, which the page turns
 into words. The line is a constant: what varies (a service's name, a log's name, a query, a file) is passed as base64
 between single quotes, so it is data and never code, whatever characters it holds. The text holds no double quote and
-no backslash, so Windows' reading of a command line cannot change it either. The scripts are in
+no backslash, so Windows' reading of a command line cannot change it either. It asks PowerShell for no command out of a
+module and starts `sc.exe` by its full path, because PowerShell looks through the PATH and the user's own module
+folders for a command it has not loaded yet, and a user can write there. The scripts are in
 `src/Aedilis.Engine/Rights/RightsScripts.cs`, with tests that run them without rights against names that cannot exist.
 
 The only thing left on disk is the copy of the Security log that the Events page reads, in this program's own folder in

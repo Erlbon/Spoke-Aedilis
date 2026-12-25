@@ -18,8 +18,10 @@ public static class RightsScripts
     /// is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
     public const int MaxCommandLine = 2000;
 
+    // no command that PowerShell loads from a module (Add-Type was one): it looks through the PATH and the user's own module folders,
+    // where a user can plant a program or a module of that name
     private const string Head =
-        "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.ServiceProcess;" +
+        "$ErrorActionPreference='Stop';$null=[Reflection.Assembly]::Load('System.ServiceProcess, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a');" +
         "$d={[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0]))};try{";
 
     // the Windows error number out of whatever went wrong (15007: the log is not there; 1460: timed out); 1 means PowerShell gave none
