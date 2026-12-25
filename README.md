@@ -11,8 +11,10 @@ Win+X menu lines for Services and Event Viewer are to start it on its Services a
 comes to the same window. That side is a pull request in Roda's repository. The decisions behind it are in Roda's
 `docs/ROADMAP.md`: card 4274A and the cards 4282-4288.
 
-**Status, 24 Dec 2026: built, not released, and not yet tried against a real Windows question.** The pages, the scripts
-and their failure paths are tested. A change confirmed in Windows' own question has not yet been run on a real PC.
+**Status, 25 Dec 2026: built, not released.** The pages, the scripts and their failure paths are tested. The program has
+been run in a Windows 11 virtual machine, as an administrator, through Windows' real question: start, restart,
+startup type, answering No, the Security log, a second start, Roda's settings. Not tried: a standard user who gives an
+administrator's name and password, a physical PC, Windows 10, a screen reader.
 
 ## What it does
 
@@ -50,6 +52,10 @@ into words. The line is a constant: what varies (a service's name, a log's name,
 between single quotes, so it is data and never code, whatever characters it holds. The text holds no double quote and
 no backslash, so Windows' reading of a command line cannot change it either. The scripts are in
 `src/Aedilis.Engine/Rights/RightsScripts.cs`, with tests that run them without rights against names that cannot exist.
+
+The only thing left on disk is the copy of the Security log that the Events page reads, in this program's own folder in
+the temporary folder. It is deleted when you leave the log, close the window or refresh. A copy that a crash, or closing
+the window while Windows is still making it, left behind is deleted the next time the program starts.
 
 ## Build and test
 
