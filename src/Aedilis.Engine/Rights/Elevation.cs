@@ -13,6 +13,31 @@ public static class Elevation
 
     internal static string PowerShell => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
 
+    /// <summary>Runs a script as the user is, with no rights and no question, for a change in the user's own part of the registry. The
+    /// exit code is the script's; Windows' error number when PowerShell would not start.</summary>
+    public static Task<int> RunPlainAsync(string script)
+    {
+        var info = new ProcessStartInfo(PowerShell, RightsScripts.CommandLine(script))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = Environment.SystemDirectory,
+        };
+        return Task.Run(() =>
+        {
+            try
+            {
+                using var process = Process.Start(info)!;
+                process.WaitForExit();
+                return process.ExitCode;
+            }
+            catch (Win32Exception e)
+            {
+                return e.NativeErrorCode == 0 ? 1 : e.NativeErrorCode;
+            }
+        });
+    }
+
     /// <summary>The script's exit code (0 is done, otherwise a Windows error number), or <see cref="Cancelled"/> when the question was
     /// answered No, or the error number when Windows would not start PowerShell at all.</summary>
     /// <exception cref="RightsTooBigException">The change needs a longer command line than <see cref="RightsScripts.MaxCommandLine"/>.</exception>

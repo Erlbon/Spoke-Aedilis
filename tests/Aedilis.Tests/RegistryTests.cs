@@ -1,17 +1,41 @@
+using System.IO.Compression;
 using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using Aedilis.Engine;
 using Aedilis.Engine.RegistryData;
+using Aedilis.Engine.Rights;
 using Aedilis.Pages;
 using Microsoft.Win32;
 
 namespace Aedilis.Tests;
 
 /// <summary>A registry made up for the tests: keys with values, a key that is closed, and a count of what was read.</summary>
-internal sealed class FakeRegistry : IRegistryView
+internal sealed class FakeRegistry : IRegistryExact
 {
     private readonly Dictionary<string, ValuesRead> _keys = new(StringComparer.OrdinalIgnoreCase) { [""] = new ValuesRead([]) };
+    private readonly Dictionary<string, List<RegValue>> _exact = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
+
+    public KeyPermissions? Permissions { get; set; }
+
+    /// <summary>The exact values of a key, for the changes that count, back up and edit.</summary>
+    public FakeRegistry Exact(string path, params RegValue[] values)
+    {
+        if (!_keys.ContainsKey(path)) Key(path);
+        _exact[path] = values.ToList();
+        return this;
+    }
+
+    public bool KeyExists(string path) => _keys.ContainsKey(path);
+
+    public IReadOnlyList<RegValue> ValuesOf(string path) => _exact.TryGetValue(path, out var v) ? v : [];
+
+    public IReadOnlyList<string> SubKeys(string path) => Children(path).Select(c => c.Name).ToList();
+
+    public KeyPermissions? PermissionsOf(string path) => Permissions;
 
     public List<string> ChildReads { get; } = [];
     public List<string> ValueReads { get; } = [];
@@ -305,6 +329,485 @@ public class RegistryTests
         for (int i = 0; i < 100 && !done(); i++) await Task.Delay(50);
         Assert.True(done(), "the page did not get there");
     }
+
+    // ---- changes: the .reg text, the counting and the copy; nothing here touches Windows' registry ----
+
+    private static RegValue Str(string name, string text) => new(name, RegValue.String, Encoding.Unicode.GetBytes(text + "\0"));
+
+    private static RegValue Dword(string name, uint number) => new(name, RegValue.DWord, BitConverter.GetBytes(number));
+
+    private const string Tool = @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Tool";
+    private const string OtherKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Other";
+
+    private static FakeRegistry WithExact() => MadeUp()
+        .Exact(Tool, Str("", "The tool"), Dword("Version", 10), Str("Path", @"%ProgramFiles%\Contoso"))
+        .Exact(OtherKey, Str("A", "1"), Str("B", "2"))
+        .Exact(OtherKey + @"\Deeper", Dword("C", 3));
+
+    private static string Seen(RegValue v) => $"{v.Name}|{v.Type}|{Convert.ToHexString(v.Bytes)}";
+
+    [Fact]
+    public void A_reg_file_written_and_read_again_gives_the_same_values_of_every_type()
+    {
+        RegValue[] values =
+        [
+            Str("", "default"), Str("with \"quote\" and \\ slash", "C:\\Program Files\\x \"y\""), Str("lines", "a\r\nb"), Dword("d", 0xFFFFFFFE),
+            new("q", RegValue.QWord, BitConverter.GetBytes(0x1122334455667788UL)), new("e", RegValue.ExpandString, Encoding.Unicode.GetBytes("%PATH%\0")),
+            new("m", RegValue.MultiString, Encoding.Unicode.GetBytes("one\0two\0\0")), new("b", RegValue.Binary, [0xDE, 0xAD, 0, 1]), new("empty", RegValue.Binary, []),
+            new("none", RegValue.None, [9]),
+        ];
+        string text = RegFile.Write([(Tool, values)]);
+
+        var ops = RegFile.Parse(text);
+
+        Assert.Equal(new CreateKey(Tool), ops[0]);
+        Assert.Equal(values.Select(Seen).Order(), ops.OfType<SetValue>().Select(o => Seen(o.Value)).Order());
+        Assert.All(ops.OfType<SetValue>(), o => Assert.Equal(Tool, o.Key));
+        Assert.Equal(text, RegFile.Decode(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(text)).ToArray()));
+    }
+
+    [Fact]
+    public void A_reg_file_from_Registry_Editor_is_read_with_deletes_comments_and_lines_that_go_on()
+    {
+        string text = "Windows Registry Editor Version 5.00\r\n; a comment\r\n\r\n[HKLM\\SOFTWARE\\Contoso\\Tool]\r\n\"Version\"=dword:0000000b\r\n" +
+                      "\"Blob\"=hex:de,ad,\\\r\n  be,ef\r\n\"Old\"=-\r\n@=\"x\"\r\n\r\n[-HKEY_LOCAL_MACHINE\\SOFTWARE\\Contoso\\Gone]\r\n";
+
+        var ops = RegFile.Parse(text);
+
+        Assert.Equal(new CreateKey(Tool), ops[0]);
+        Assert.Equal([Seen(Dword("Version", 11)), Seen(new RegValue("Blob", RegValue.Binary, [0xDE, 0xAD, 0xBE, 0xEF])), Seen(Str("", "x"))],
+            ops.OfType<SetValue>().Select(o => Seen(o.Value)));
+        Assert.Contains(new DeleteValue(Tool, "Old"), ops);
+        Assert.Equal(new DeleteKey(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Gone"), ops[^1]);
+        Assert.Single(RegFile.Parse("REGEDIT4\r\n[HKEY_CURRENT_USER\\Software\\x]\r\n"));
+    }
+
+    [Theory]
+    [InlineData("[HKEY_CURRENT_USER\\Software\\x]\r\n", 1)]
+    [InlineData("Windows Registry Editor Version 5.00\r\n\"v\"=\"x\"\r\n", 2)]
+    [InlineData("Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\Software\\x]\r\n\"v\"=dword:12\r\n", 3)]
+    [InlineData("Windows Registry Editor Version 5.00\r\n[Elsewhere\\x]\r\n", 2)]
+    [InlineData("Windows Registry Editor Version 5.00\r\n[-HKEY_CURRENT_USER]\r\n", 2)]
+    [InlineData("Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\x]\r\n\"v\"=hex:zz\r\n", 3)]
+    public void A_text_that_is_not_a_reg_file_is_refused_with_the_line(string text, int line) =>
+        Assert.Equal(line, Assert.Throws<RegFileException>(() => RegFile.Parse(text)).Line);
+
+    [Fact]
+    public void The_plan_counts_what_a_change_adds_changes_and_deletes_in_the_registry_as_it_is()
+    {
+        var plan = RegistryChange.Plan(
+        [
+            new SetValue(Tool, Dword("Version", 10)), new SetValue(Tool, Dword("Version", 11)), new SetValue(Tool, Dword("New", 1)), new DeleteValue(Tool, "Path"),
+            new DeleteValue(Tool, "Missing"), new CreateKey(Tool + @"\Fresh"), new CreateKey(Tool), new DeleteKey(OtherKey),
+        ], WithExact());
+
+        Assert.Equal((2, 1, 1 + 5), (plan.Adds, plan.Changes, plan.Deletes));   // the value Path, and the key with its two values and the deeper key with its one value
+        Assert.Equal(PlanProblem.None, plan.Problem);
+        Assert.Equal(["HKEY_LOCAL_MACHINE"], plan.Hives);
+    }
+
+    [Fact]
+    public void A_change_that_is_too_big_unsupported_or_at_the_top_of_a_hive_is_left_to_Registry_Editor()
+    {
+        var big = WithExact().Exact(Tool, Enumerable.Range(0, RegistryChange.MostItems + 1).Select(i => Dword("v" + i, 1)).ToArray());
+        Assert.Equal(PlanProblem.TooBig, RegistryChange.Plan([new DeleteKey(Tool)], big).Problem);
+        Assert.Equal(PlanProblem.ProtectedKey, RegistryChange.Plan([new DeleteKey(@"HKEY_LOCAL_MACHINE\SOFTWARE")], WithExact()).Problem);
+        Assert.Equal(PlanProblem.ProtectedKey, RegistryChange.Plan([new CopyKey(Tool, @"HKEY_LOCAL_MACHINE\Elsewhere")], WithExact()).Problem);
+        var odd = WithExact().Exact(OtherKey, new RegValue("res", 8, [1]));
+        Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new DeleteKey(OtherKey)], odd).Problem);
+        Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new SetValue(Tool, new RegValue("x", 8, [1]))], WithExact()).Problem);
+        Assert.Null(RegistryChange.Export(Tool, big));
+    }
+
+    [Fact]
+    public void The_copy_holds_what_is_written_over_or_deleted_and_nothing_when_a_change_only_adds()
+    {
+        var now = WithExact();
+        string copy = RegistryChange.Backup([new SetValue(Tool, Dword("Version", 11)), new SetValue(Tool, Dword("New", 1)), new DeleteKey(OtherKey)], now)!;
+
+        var ops = RegFile.Parse(copy);
+        var set = ops.OfType<SetValue>().Select(o => (o.Key, Seen(o.Value))).ToList();
+        Assert.Contains((Tool, Seen(Dword("Version", 10))), set);   // as it was, not as it will be
+        Assert.DoesNotContain(set, s => s.Item2.StartsWith("New|"));
+        Assert.DoesNotContain(set, s => s.Key == Tool && s.Item2.StartsWith("Path|"));   // a value that nothing touches is not in it
+        Assert.Contains((OtherKey + @"\Deeper", Seen(Dword("C", 3))), set);
+        Assert.Contains(new CreateKey(OtherKey), ops);
+
+        Assert.Null(RegistryChange.Backup([new SetValue(Tool, Dword("New", 1)), new CreateKey(Tool + @"\Fresh"), new SetValue(Tool + @"\Fresh", Dword("x", 1))], now));
+    }
+
+    [Fact]
+    public void A_key_is_saved_as_a_reg_file_with_everything_below_it_in_order()
+    {
+        var ops = RegFile.Parse(RegistryChange.Export(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", WithExact())!);
+
+        Assert.Equal([@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", OtherKey, OtherKey + @"\Deeper", Tool], ops.OfType<CreateKey>().Select(c => c.Key));
+    }
+
+    [Fact]
+    public void Rights_are_asked_for_only_when_a_change_leaves_the_users_own_part_of_the_registry()
+    {
+        Assert.False(RegistryChange.NeedsRights([new SetValue(@"HKEY_CURRENT_USER\Software\x", Dword("a", 1)), new DeleteKey(@"hkey_current_user\Software\y")]));
+        Assert.True(RegistryChange.NeedsRights([new SetValue(@"HKEY_CURRENT_USER\Software\x", Dword("a", 1)), new CreateKey(Tool)]));
+        Assert.True(RegistryChange.NeedsRights([new CopyKey(@"HKEY_CURRENT_USER\Software\x", @"HKEY_CURRENT_USER\SoftwareElse\y")]) == false);
+        Assert.True(RegistryChange.NeedsRights([new DeleteKey(@"HKEY_CURRENT_USERS\Software\x")]));
+    }
+
+    [Theory]
+    [InlineData(RegValue.String, "hello world", "hello world")]
+    [InlineData(RegValue.DWord, "0x10", "16")]
+    [InlineData(RegValue.QWord, "18446744073709551615", "18446744073709551615")]
+    [InlineData(RegValue.MultiString, "a\r\nb", "a" + "\r\n" + "b")]
+    [InlineData(RegValue.Binary, "DE ad,be", "de ad be")]
+    public void Data_is_read_from_the_form_and_shown_the_same_way_back(uint type, string typed, string shown)
+    {
+        var bytes = RegistryDataText.Parse(type, typed)!;
+        Assert.Equal(shown, RegistryDataText.Format(type, bytes)!.Replace(Environment.NewLine, "\r\n"));
+    }
+
+    [Theory]
+    [InlineData(RegValue.DWord, "4294967296")]
+    [InlineData(RegValue.DWord, "-1")]
+    [InlineData(RegValue.DWord, "ten")]
+    [InlineData(RegValue.Binary, "xyz")]
+    [InlineData(RegValue.Binary, "100")]
+    [InlineData(RegValue.String, "a\0b")]
+    public void Data_that_is_not_of_the_type_is_refused(uint type, string typed) => Assert.Null(RegistryDataText.Parse(type, typed));
+
+    // ---- the page: nothing here asks Windows anything; Elevate and RunPlain give made-up answers and record the scripts ----
+
+    private sealed class Edits : IDisposable
+    {
+        public readonly string Folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        public readonly List<string> Elevated = [], Plain = [];
+        public int Answer;
+        public string? Chosen, Imported, SavedAs;
+        public FakeRegistry Fake;
+        public RegistryPage Page;
+
+        public Edits(FakeRegistry? fake = null)
+        {
+            Directory.CreateDirectory(Backups);
+            Fake = fake ?? WithExact().Key(@"HKEY_CURRENT_USER\Software\Contoso", Value("Mine", RegistryValueKind.String, "x")).Exact(@"HKEY_CURRENT_USER\Software\Contoso", Str("Mine", "x"));
+            Page = new RegistryPage(false, Fake)
+            {
+                Elevate = s => { Elevated.Add(s); return Task.FromResult(Answer); },
+                RunPlain = s => { Plain.Add(s); return Task.FromResult(Answer); },
+                Settings = new SpokeSettings(Path.Combine(Folder, "settings.json")),
+                AskFolder = () => Chosen, AskImportFile = () => Imported, AskSaveFile = _ => SavedAs,
+            };
+        }
+
+        public string Backups => Path.Combine(Folder, "copies");
+
+        public IEnumerable<string> Copies => Directory.GetFiles(Backups, "*.reg");
+
+        public async Task Go(string key, string? value = null)
+        {
+            await Page.LoadAsync();
+            await Page.GoToAsync(key, value);
+        }
+
+        public Task Save() { PageActions.Click(Page.FormSaveButton); return Page.Changed; }
+
+        public void Dispose() => Directory.Delete(Folder, true);
+    }
+
+    private static List<string[]> Lines(string script)
+    {
+        string packed = Regex.Match(script, @"FromBase64String\('([A-Za-z0-9+/=]*)'\)").Groups[1].Value;
+        using var inflate = new DeflateStream(new MemoryStream(Convert.FromBase64String(packed)), CompressionMode.Decompress);
+        return new StreamReader(inflate, Encoding.UTF8).ReadToEnd().Split('\n').Select(l => l.Split('\u0001')).ToList();
+    }
+
+    [Fact]
+    public Task The_buttons_follow_what_is_picked_and_a_key_at_the_top_of_a_hive_cannot_be_deleted_or_renamed() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        await e.Go("HKEY_LOCAL_MACHINE");
+        Assert.True(e.Page.NewKeyButton.IsEnabled);
+        Assert.False(e.Page.DeleteKeyButton.IsEnabled);
+        Assert.False(e.Page.RenameKeyButton.IsEnabled);
+        Assert.False(e.Page.EditValueButton.IsEnabled);
+
+        await e.Go(Tool, "Version");
+        Assert.True(e.Page.DeleteKeyButton.IsEnabled && e.Page.EditValueButton.IsEnabled && e.Page.RenameValueButton.IsEnabled && e.Page.DeleteValueButton.IsEnabled);
+        await e.Page.GoToAsync(Tool, "");   // the default value
+        Assert.True(e.Page.EditValueButton.IsEnabled);
+        Assert.False(e.Page.RenameValueButton.IsEnabled);
+    });
+
+    [Fact]
+    public Task A_value_edited_below_HKEY_CURRENT_USER_is_changed_with_no_question_and_no_rights_after_a_copy_of_the_old_one() => UiThread.Run(async () =>
+    {
+        using var e = new Edits { Chosen = null };
+        e.Chosen = e.Backups;
+        await e.Go(@"HKEY_CURRENT_USER\Software\Contoso", "Mine");
+        PageActions.Click(e.Page.EditValueButton);
+        Assert.Equal("x", e.Page.FormData.Text);
+        e.Page.FormData.Text = "new text";
+
+        PageActions.Click(e.Page.FormSaveButton);   // no folder yet: asked once
+        await e.Page.Changed;
+        Assert.Empty(e.Plain);
+        Assert.Contains("Choose the folder", e.Page.Strip.Text);
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+        await e.Page.Changed;
+
+        Assert.Empty(e.Elevated);
+        var line = Assert.Single(Lines(Assert.Single(e.Plain)));
+        Assert.Equal(["S", "CurrentUser", @"Software\Contoso", "Mine"], [line[0], line[1], line[2], line[3]]);
+        Assert.Equal(Encoding.Unicode.GetBytes("new text\0"), Convert.FromBase64String(line[5]));
+        string copy = Assert.Single(e.Copies);
+        Assert.Contains("\"Mine\"=\"x\"", File.ReadAllText(copy));   // the value as it was
+        Assert.Contains("The .reg copy is", e.Page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_new_value_below_HKEY_LOCAL_MACHINE_asks_Windows_and_needs_no_copy_when_it_writes_over_nothing() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        await e.Go(Tool);
+        PageActions.Click(e.Page.NewValueButton);
+        e.Page.FormName.Text = "Fresh";
+        e.Page.FormType.SelectedIndex = 2;   // REG_DWORD
+        e.Page.FormData.Text = "0x20";
+
+        await e.Save();
+
+        Assert.Empty(e.Plain);
+        var line = Assert.Single(Lines(Assert.Single(e.Elevated)));
+        Assert.Equal(["S", "LocalMachine", @"SOFTWARE\Contoso\Tool", "Fresh", "4"], [line[0], line[1], line[2], line[3], line[4]]);
+        Assert.Equal(BitConverter.GetBytes(32), Convert.FromBase64String(line[5]));
+        Assert.Empty(e.Copies);
+        Assert.Equal(@"Saved Fresh in Computer\" + Tool + ".", e.Page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_name_that_is_there_already_or_data_of_the_wrong_type_is_said_and_nothing_is_run() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        await e.Go(Tool);
+        PageActions.Click(e.Page.NewValueButton);
+        e.Page.FormName.Text = "version";   // names ignore case
+        await e.Save();
+        Assert.Contains("is there already", e.Page.Status.Text);
+
+        e.Page.FormName.Text = "Fresh";
+        e.Page.FormType.SelectedIndex = 2;
+        e.Page.FormData.Text = "ten";
+        await e.Save();
+        Assert.Equal("That is not REG_DWORD data.", e.Page.Status.Text);
+
+        PageActions.Click(e.Page.NewKeyButton);
+        e.Page.FormName.Text = @"a\b";
+        await e.Save();
+        Assert.Contains("backslash", e.Page.Status.Text);
+        Assert.Empty(e.Elevated);
+        Assert.Empty(e.Plain);
+    });
+
+    [Fact]
+    public Task A_value_is_renamed_by_setting_the_new_name_and_deleting_the_old_and_a_key_by_copying_and_deleting() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        e.Chosen = e.Backups;
+        await e.Go(Tool, "Version");
+        PageActions.Click(e.Page.RenameValueButton);
+        e.Page.FormName.Text = "Release";
+        PageActions.Click(e.Page.FormSaveButton);
+        await e.Page.Changed;
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);   // the folder for the copies
+        await e.Page.Changed;
+
+        var lines = Lines(Assert.Single(e.Elevated));
+        Assert.Equal(["S", "V"], lines.Select(l => l[0]));
+        Assert.Equal(["Release", "Version"], lines.Select(l => l[3]));
+        Assert.Equal(BitConverter.GetBytes(10), Convert.FromBase64String(lines[0][5]));   // the data goes with the new name
+
+        await e.Go(OtherKey);
+        PageActions.Click(e.Page.RenameKeyButton);
+        e.Page.FormName.Text = "Renamed";
+        await e.Save();
+
+        lines = Lines(e.Elevated[1]);
+        Assert.Equal(["P", "K"], lines.Select(l => l[0]));
+        Assert.Equal([@"SOFTWARE\Contoso\Other", @"SOFTWARE\Contoso\Renamed"], [lines[0][2], lines[0][3]]);
+        Assert.Contains("[" + OtherKey + @"\Deeper]", File.ReadAllText(e.Copies.OrderBy(c => c).Last()));   // all that is below the old key is in the copy
+    });
+
+    [Fact]
+    public Task Deleting_a_key_counts_what_goes_asks_with_the_folder_and_runs_only_on_the_answer() => UiThread.Run(async () =>
+    {
+        using var e = new Edits { Chosen = null };
+        await e.Go(OtherKey);
+        PageActions.Click(e.Page.DeleteKeyButton);
+        await e.Page.Changed;
+        Assert.Contains("Choose the folder", e.Page.Strip.Text);
+        e.Chosen = e.Backups;
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+
+        Assert.StartsWith(@"Delete Computer\" + OtherKey + " and everything below it: 5 keys and values?", e.Page.Strip.Text);
+        Assert.Contains(e.Backups, e.Page.Strip.Text);
+        Assert.Empty(e.Elevated);
+        Assert.Empty(e.Copies);
+
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+        await e.Page.Changed;
+
+        Assert.Equal(["K"], Lines(Assert.Single(e.Elevated)).Select(l => l[0]));
+        Assert.Contains("[" + OtherKey + "]", File.ReadAllText(Assert.Single(e.Copies)));
+        Assert.Equal(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", e.Page.Picked);   // the parent is picked, because the key is gone
+    });
+
+    [Fact]
+    public Task Answering_No_to_Windows_deletes_the_copy_and_a_copy_that_cannot_be_saved_stops_the_change() => UiThread.Run(async () =>
+    {
+        using var e = new Edits { Answer = Elevation.Cancelled };
+        e.Chosen = e.Backups;
+        await e.Go(Tool, "Path");
+        PageActions.Click(e.Page.DeleteValueButton);
+        await e.Page.Changed;
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);   // folder
+        Assert.Contains("Delete the value Path of", e.Page.Strip.Text);
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+        await e.Page.Changed;
+        Assert.Single(e.Elevated);
+        Assert.Empty(e.Copies);
+        Assert.Equal(Texts.Say(Phrase.AnsweredNo), e.Page.Status.Text);
+
+        e.Page.Settings.RegistryBackupFolder = Path.Combine(e.Folder, "not-there");   // a folder that is gone is asked for again
+        PageActions.Click(e.Page.DeleteValueButton);
+        await e.Page.Changed;
+        Assert.Contains("Choose the folder", e.Page.Strip.Text);
+    });
+
+    [Fact]
+    public Task A_refusal_from_Windows_is_said_with_where_the_copy_is_and_the_tree_is_read_again() => UiThread.Run(async () =>
+    {
+        using var e = new Edits { Answer = 5 };
+        e.Page.Settings.RegistryBackupFolder = e.Backups;
+        await e.Go(Tool, "Path");
+        PageActions.Click(e.Page.DeleteValueButton);
+        await e.Page.Changed;
+        int reads = e.Fake.ValueReads.Count;
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+        await e.Page.Changed;
+
+        Assert.Contains("(Windows error 5)", e.Page.Status.Text);
+        Assert.Contains("The .reg copy is", e.Page.Status.Text);
+        Assert.Single(e.Copies);
+        Assert.True(e.Fake.ValueReads.Count > reads);
+    });
+
+    [Fact]
+    public Task A_key_with_too_much_in_it_is_left_to_Registry_Editor_with_a_button_for_it() => UiThread.Run(async () =>
+    {
+        using var e = new Edits(WithExact().Exact(Tool, Enumerable.Range(0, RegistryChange.MostItems + 1).Select(i => Dword("v" + i, 1)).ToArray()));
+        string? opened = null;
+        e.Page.OpenTool = tool => opened = tool;
+        await e.Go(Tool);
+        PageActions.Click(e.Page.DeleteKeyButton);
+        await e.Page.Changed;
+
+        Assert.Contains("Use Windows' Registry Editor", e.Page.Strip.Text);
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+        Assert.Equal(WindowsTools.RegistryEditor, opened);
+        Assert.Empty(e.Elevated);
+    });
+
+    private static string WriteReg(Edits e, string text)
+    {
+        string file = Path.Combine(e.Folder, "in.reg");
+        File.WriteAllBytes(file, Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(text)).ToArray());
+        return file;
+    }
+
+    [Fact]
+    public Task A_reg_file_is_counted_before_it_is_imported_and_a_copy_is_made_of_what_it_changes() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        e.Page.Settings.RegistryBackupFolder = e.Backups;
+        e.Imported = WriteReg(e, "Windows Registry Editor Version 5.00\r\n\r\n[" + Tool + "]\r\n\"Version\"=dword:00000063\r\n\"Added\"=\"y\"\r\n\"Path\"=-\r\n\r\n[-" + OtherKey + "]\r\n");
+        await e.Go(Tool);
+        PageActions.Click(e.Page.ImportButton);
+        await e.Page.Changed;
+
+        Assert.Contains("it adds 1, changes 1 and deletes 6 keys and values", e.Page.Strip.Text);   // Path, and the key with its values and the deeper key
+        Assert.Contains(e.Backups, e.Page.Strip.Text);
+        Assert.Empty(e.Elevated);
+
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+        await e.Page.Changed;
+
+        Assert.Equal(["C", "S", "S", "V", "K"], Lines(Assert.Single(e.Elevated)).Select(l => l[0]));
+        string copy = File.ReadAllText(Assert.Single(e.Copies));
+        Assert.Contains("\"Version\"=dword:0000000a", copy);
+        Assert.Contains("[" + OtherKey + @"\Deeper]", copy);
+        Assert.StartsWith("Imported in.reg: 1 added, 1 changed, 6 deleted.", e.Page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_file_that_is_no_reg_file_or_too_big_or_aims_at_the_top_of_a_hive_is_refused_before_anything_is_asked() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        await e.Go(Tool);
+        e.Imported = WriteReg(e, "just some words");
+        PageActions.Click(e.Page.ImportButton);
+        await e.Page.Changed;
+        Assert.StartsWith("in.reg is not a .reg file this page can read. Line 1:", e.Page.Status.Text);
+
+        e.Imported = WriteReg(e, "Windows Registry Editor Version 5.00\r\n[-HKEY_LOCAL_MACHINE\\SOFTWARE]\r\n");
+        PageActions.Click(e.Page.ImportButton);
+        await e.Page.Changed;
+        Assert.Contains("top of a hive", e.Page.Strip.Text);
+
+        File.WriteAllBytes(Path.Combine(e.Folder, "in.reg"), new byte[1024 * 1024 + 1]);
+        PageActions.Click(e.Page.ImportButton);
+        await e.Page.Changed;
+        Assert.Contains("larger than 1 MB", e.Page.Strip.Text);
+        Assert.Empty(e.Elevated);
+        Assert.Empty(e.Plain);
+    });
+
+    [Fact]
+    public Task A_key_is_saved_as_a_reg_file_that_reads_back_and_the_permissions_are_only_shown() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        e.SavedAs = Path.Combine(e.Folder, "tool.reg");
+        e.Fake.Permissions = new KeyPermissions("Administrators", [new PermissionRule("Users", true, "ReadKey", true), new PermissionRule("Guests", false, "FullControl", false)]);
+        await e.Go(Tool);
+        PageActions.Click(e.Page.SaveKeyButton);
+        await Until(() => File.Exists(e.SavedAs) && e.Page.Status.Text.StartsWith("Saved"));
+        Assert.Contains(RegFile.Parse(RegFile.Decode(File.ReadAllBytes(e.SavedAs))).OfType<SetValue>(), o => o.Value.Name == "Version");
+
+        PageActions.Click(e.Page.PermissionsButton);
+        Assert.Equal("Owner: Administrators", e.Page.Strip.Text.Split(Environment.NewLine)[0]);
+        Assert.Contains("Users: allow ReadKey (inherited)", e.Page.Strip.Text);
+        Assert.Contains("Guests: deny FullControl", e.Page.Strip.Text);
+        Assert.Single(e.Page.Strip.ShownButtons);   // a button to close it: nothing here changes a permission
+        Assert.Empty(e.Elevated);
+    });
+
+    [Fact]
+    public Task Favourites_are_kept_in_the_settings_go_to_their_key_and_can_be_removed() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        await e.Go(Tool);
+        PageActions.Click(e.Page.AddFavouriteButton);
+        PageActions.Click(e.Page.AddFavouriteButton);
+        Assert.Contains("is a favourite already", e.Page.Status.Text);
+        await e.Go(OtherKey);
+        PageActions.Click(e.Page.AddFavouriteButton);
+        Assert.Equal([Tool, OtherKey], new SpokeSettings(Path.Combine(e.Folder, "settings.json")).RegistryFavourites);
+
+        e.Page.FavouriteBox.SelectedItem = Tool;
+        await Until(() => e.Page.Picked == Tool);
+        PageActions.Click(e.Page.RemoveFavouriteButton);
+
+        Assert.Equal([OtherKey], new SpokeSettings(Path.Combine(e.Folder, "settings.json")).RegistryFavourites);
+        Assert.Null(e.Page.FavouriteBox.SelectedItem);
+    });
 
     [Fact]
     public Task Every_control_has_a_name_in_both_languages() => UiThread.Run(async () =>

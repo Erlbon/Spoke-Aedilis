@@ -203,6 +203,24 @@ public static class RightsScripts
                "if($m::ReadInt32($q) -ne 0){exit 3010}" + Tail;
     }
 
+    /// <summary>Makes the changes of <see cref="RegistryChange.ScriptText"/> to the registry, in that order, with .NET's own registry
+    /// class: every name and value reaches it as data. The text travels compressed on the command line (nothing is read from a file that
+    /// the user could swap), so a change that does not fit is refused with <see cref="RightsTooBigException"/>. The script stops at the
+    /// first change that fails; 2 is a key that is not there, 183 a key that is there already (a copy never writes over one), 5 is
+    /// Windows' refusal and 1 anything else. It is kept short, because the data has to fit in what the script leaves of the 2000 characters.</summary>
+    public static string ChangeRegistry(string changes) =>
+        "try{$c={param($s,$t)foreach($n in $s.GetValueNames()){$t.SetValue($n,$s.GetValue($n,$null,'DoNotExpandEnvironmentNames'),$s.GetValueKind($n))};" +
+        "foreach($n in $s.GetSubKeyNames()){& $c ($s.OpenSubKey($n)) ($t.CreateSubKey($n))}};" +
+        "foreach($l in [IO.StreamReader]::new([IO.Compression.DeflateStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('" + Deflated(changes) + "')),[IO.Compression.CompressionMode]0)).ReadToEnd().Split([char]10)){" +
+        "$f=$l.Split([char]1);$b=[Microsoft.Win32.Registry]::($f[1]);$p=$f[2];$n=$f[3];$t=[int]$f[4];$v=[Convert]::FromBase64String($f[5]);" +
+        "$g=[Text.Encoding]::Unicode.GetString($v).TrimEnd([char]0);" +
+        "switch($f[0]){'C'{$b.CreateSubKey($p)}'K'{$b.DeleteSubKeyTree($p,$false)}" +
+        "'V'{$k=$b.OpenSubKey($p,$true);if($k){$k.DeleteValue($n,$false)}}" +
+        "'P'{$s=$b.OpenSubKey($p);if(-not $s){exit 2};if($b.OpenSubKey($n)){exit 183};& $c $s ($b.CreateSubKey($n))}" +
+        "default{if($t -eq 4){$o=[BitConverter]::ToInt32($v,0)}elseif($t -eq 11){$o=[BitConverter]::ToInt64($v,0)}elseif($t -eq 7){$o=$g.Split([char]0)}" +
+        "elseif($t -in 1,2){$o=$g}else{$o=$v};$b.CreateSubKey($p).SetValue($n,$o,$t)}}}" +
+        "}catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};$n=1;if($e -is [UnauthorizedAccessException]){$n=5};exit $n};exit 0";
+
     /// <summary>The arguments for Windows PowerShell that run a script above.</summary>
     /// <exception cref="RightsTooBigException">The command line would be longer than <see cref="MaxCommandLine"/>.</exception>
     public static string CommandLine(string script)

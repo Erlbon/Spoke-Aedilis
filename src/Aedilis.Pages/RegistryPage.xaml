@@ -7,7 +7,8 @@
              Background="{DynamicResource SettingsWindowBackground}"
              AutomationProperties.Name="{pages:Say Registry}">
     <!-- The Registry page: the keys on the left, the picked key's values on the right and the picked value's data below them; the found
-         places in a pane under all of it, when a search has run; the wait line at the foot. It only reads. -->
+         places in a pane under all of it, when a search has run; the wait line at the foot. The buttons under the search change the
+         registry (after a .reg copy of what they touch); the form below them edits a value or names a key. -->
     <Grid Margin="14,10,14,8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -29,7 +30,8 @@
             <TextBox x:Name="AddressBox" Style="{DynamicResource RodaTextBox}" AutomationProperties.Name="{pages:Say KeyLabel}" />
         </DockPanel>
 
-        <WrapPanel Grid.Row="2" Margin="0,0,0,2">
+        <StackPanel Grid.Row="2">
+        <WrapPanel Margin="0,0,0,2">
             <StackPanel Orientation="Horizontal" Margin="0,0,14,6">
                 <TextBlock Text="{pages:Say Find}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBox x:Name="FindBox" Style="{DynamicResource RodaTextBox}" Width="220" AutomationProperties.Name="{pages:Say Find}" />
@@ -53,6 +55,55 @@
                 <Button x:Name="OpenToolButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenWindowsRegistry}" Padding="12,3" />
             </StackPanel>
         </WrapPanel>
+
+        <WrapPanel Margin="0,0,0,6">
+            <Button x:Name="NewKeyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say NewKey}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="NewValueButton" Style="{DynamicResource RodaButton}" Content="{pages:Say NewValue}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="EditValueButton" Style="{DynamicResource RodaButton}" Content="{pages:Say EditValue}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="RenameKeyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say RenameKey}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="RenameValueButton" Style="{DynamicResource RodaButton}" Content="{pages:Say RenameValue}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="DeleteKeyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say DeleteKey}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="DeleteValueButton" Style="{DynamicResource RodaButton}" Content="{pages:Say DeleteValue}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="ImportButton" Style="{DynamicResource RodaButton}" Content="{pages:Say ImportReg}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="SaveKeyButton" Style="{DynamicResource RodaButton}" Content="{pages:Say SaveRegFile}" Padding="12,3" Margin="0,0,8,4" />
+            <Button x:Name="PermissionsButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Permissions}" Padding="12,3" Margin="0,0,8,4" />
+        </WrapPanel>
+
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+            <TextBlock Text="{pages:Say FavouritesLabel}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <ComboBox x:Name="FavouriteBox" Style="{DynamicResource RodaComboBox}" Width="360" AutomationProperties.Name="{pages:Say FavouritesLabel}" />
+            <Button x:Name="AddFavouriteButton" Style="{DynamicResource RodaButton}" Content="{pages:Say FavouriteAdd}" Padding="12,3" Margin="8,0,0,0" />
+            <Button x:Name="RemoveFavouriteButton" Style="{DynamicResource RodaButton}" Content="{pages:Say FavouriteRemove}" Padding="12,3" Margin="8,0,0,0" />
+        </StackPanel>
+
+        <look:CutBorder x:Name="FormPane" Style="{DynamicResource Pane}" Margin="0,0,0,6" Visibility="Collapsed" AutomationProperties.Name="{pages:Say EditValue}">
+            <Grid Margin="12,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="FormNameLabel" Text="{pages:Say ColName}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,10,6" />
+                <TextBox x:Name="FormName" Grid.Column="1" Style="{DynamicResource RodaTextBox}" Margin="0,0,0,6" AutomationProperties.Name="{pages:Say ColName}" />
+                <TextBlock x:Name="FormTypeLabel" Grid.Row="1" Text="{pages:Say ColType}" Style="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,10,6" />
+                <ComboBox x:Name="FormType" Style="{DynamicResource RodaComboBox}" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Left" Width="200" Margin="0,0,0,6" AutomationProperties.Name="{pages:Say ColType}" />
+                <TextBlock x:Name="FormDataLabel" Grid.Row="2" Text="{pages:Say ColData}" Style="{DynamicResource Muted}" VerticalAlignment="Top" Margin="0,4,10,6" />
+                <TextBox x:Name="FormData" Grid.Row="2" Grid.Column="1" Style="{DynamicResource RodaTextBox}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" MaxHeight="120"
+                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas" Margin="0,0,0,6" AutomationProperties.Name="{pages:Say ColData}" />
+                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="FormSaveButton" Style="{DynamicResource RodaButton}" Content="{pages:Say SaveChanges}" Padding="12,3" />
+                    <Button x:Name="FormCancelButton" Style="{DynamicResource RodaButton}" Content="{pages:Say Cancel}" Padding="12,3" Margin="8,0,0,0" />
+                </StackPanel>
+            </Grid>
+        </look:CutBorder>
+
+        <pages:ChangeStrip x:Name="Strip" />
+        </StackPanel>
 
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
