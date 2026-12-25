@@ -201,6 +201,7 @@ public class TasksTests
         public Changes(Func<IReadOnlyList<TaskEntry>>? tasks = null)
         {
             Directory.CreateDirectory(Folder);
+            EventsPage.StagingParent = System.IO.Path.GetTempPath();
             Page = new TasksPage(false, () => { Reads++; return (tasks ?? Several)(); })
             {
                 Elevate = script =>

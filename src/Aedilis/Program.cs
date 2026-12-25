@@ -26,6 +26,7 @@ internal static class Program
         Texts.Language = Palette.RodaLanguage() ?? Texts.Language;
         EventsPage.DeleteLeftoverCopies(EventsPage.DefaultCopyFolder);
         TasksPage.DeleteLeftoverCopies(EventsPage.DefaultCopyFolder);
+        EventsPage.DeleteLeftoverStagingFolders();
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var window = new MainWindow(Palette.RodaIsDark(), options.Page);

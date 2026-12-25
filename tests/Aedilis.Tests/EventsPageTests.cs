@@ -372,6 +372,7 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         var log = FakeLog.Of(10);
         log.NeedsRightsFor = "Security";
         var windows = new MadeUpCopier(answers);
+        EventsPage.StagingParent = Path.GetTempPath();
         string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
         var page = Page(log);
         page.CopyFolder = folder;
@@ -570,6 +571,21 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.Equal(new[] { "other.txt" }, Directory.EnumerateFiles(folder).Select(Path.GetFileName));
         EventsPage.DeleteLeftoverCopies(Path.Combine(folder, "no-such-folder"));
         Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public void Staging_folders_an_earlier_run_left_behind_are_deleted_and_no_other_folder()
+    {
+        string parent = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(parent, "Spoke-Aedilis-left-behind"));
+        File.WriteAllText(Path.Combine(parent, "Spoke-Aedilis-left-behind", "log.evtx"), "x");
+        Directory.CreateDirectory(Path.Combine(parent, "Somebody-else"));
+        EventsPage.StagingParent = parent;
+
+        EventsPage.DeleteLeftoverStagingFolders();
+
+        Assert.Equal(new[] { "Somebody-else" }, Directory.EnumerateDirectories(parent).Select(Path.GetFileName));
+        Directory.Delete(parent, true);
     }
 
     [Fact]

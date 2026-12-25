@@ -171,8 +171,9 @@ public partial class TasksPage : UserControl, IToolPage
                 : Texts.Say(Phrase.CouldNotReadAllTasks, outcome == RightsOutcome.NoReason ? Texts.Say(Phrase.PowerShellNoReason) : Words(code)));
             return;
         }
-        // the script left the copy in a folder of its own, under Windows' own temp folder: moved out here, with the Spoke's own
-        // ordinary rights, because the script must never write to a path the asking process gave it (card 4274A, the redirect fix)
+        // the script left the copy in a folder of its own, straight under Windows' own system folder: moved out here, with the
+        // Spoke's own rights (now limited to this one folder), because the script must never write to a path the asking process
+        // gave it (card 4274A, the redirect fix)
         string staging = EventsPage.StagingFolder(stagingId);
         try
         {

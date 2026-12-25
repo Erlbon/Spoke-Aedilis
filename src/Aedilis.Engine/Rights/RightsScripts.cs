@@ -17,9 +17,8 @@ namespace Aedilis.Engine.Rights;
 public static class RightsScripts
 {
     /// <summary>Longest command line Spoke-Aedilis hands to Windows. Windows 11 (build 26200) started a program with rights from a
-    /// line of 2000, 8000 and 32000 characters; older Windows was not tried at 8000 or 32000. Raised from 2000 to 8000 so the
-    /// junction checks in <see cref="CopyLog"/> and <see cref="ListAllTasks"/> fit (owner's decision, 25 Dec 2026). A change that
-    /// needs more than 8000 is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
+    /// line of 2000, 8000 and 32000 characters; older Windows was not tried at 8000 or 32000. Raised from 2000 to 8000 (owner's
+    /// decision, 25 Dec 2026). A change that needs more than 8000 is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
     public const int MaxCommandLine = 8000;
 
     // no command that PowerShell loads from a module (Add-Type was one): it looks through the PATH and the user's own module folders,
@@ -55,8 +54,23 @@ public static class RightsScripts
     // pnputil.exe, Windows' own tool, by its full name so that nothing of the user's can stand in for it
     private const string DeviceHead = Strict + Decoder + "$p=[IO.Path]::Combine([Environment]::SystemDirectory,'pnputil.exe');";
 
-    // shared by CopyLog and ListAllTasks: builds a DirectorySecurity from an SDDL string
-    private const string StagingHelper = "$e={param($d)$r=[Security.AccessControl.DirectorySecurity]::new();$r.SetSecurityDescriptorSddlForm($d);$r};";
+    // shared by CopyLog and ListAllTasks: makes the one folder the write happens in, straight under Windows' own system folder (never
+    // its Temp folder, where any program may create something of its own) -- owned by Administrators, with the asking user's own
+    // share of its rights (0x1300a9) limited to looking inside it and deleting it, never to writing into it
+    private static string OwnFolder(string stagingId, string userSid) =>
+        "$m=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Spoke-Aedilis-'+" + Data(stagingId) + ");" +
+        "$u=" + Data(userSid) + ";if([IO.Directory]::Exists($m)){exit 5};" +
+        "$n=[Security.AccessControl.DirectorySecurity]::new();$n.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1300a9;;;'+$u+')');" +
+        "$null=[IO.Directory]::CreateDirectory($m,$n);";
+
+    // gives rights on the finished file itself, never the folder, so nothing else that might be in the folder is touched; the one
+    // single step that hands anything over to the asking user
+    private const string HandOver =
+        "$n=[Security.AccessControl.FileSecurity]::new();$n.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;'+$u+')','Access');" +
+        "[IO.File]::SetAccessControl($p,$n)";
+
+    // a failure once the folder exists: the script deletes it itself, while it still holds an administrator's own rights to do so
+    private const string DropFolder = "}catch{try{[IO.Directory]::Delete($m,$true)}catch{};throw}";
 
     // the task whose path was given, found from the root folder
     private const string FindTask = "$t=$s.GetFolder($r).GetTask(";
@@ -105,39 +119,25 @@ public static class RightsScripts
                "$c=[ServiceProcess.ServiceController]::new($n);$c.Start();$c.WaitForStatus('Running','0:0:30')" + Tail;
     }
 
-    /// <summary>Copies the events of a log that match a query into a new .evtx file. The export itself happens in a folder that only
-    /// administrators and the system may even see: the asking user gets no rights there at all, so a same-user program has no way to
-    /// interfere with the write while it is under way, however long it takes. Only once the export has finished does a second folder
-    /// appear, made fresh and granted to the asking user (<paramref name="userSid"/>) exactly as before; the finished file is copied
-    /// into it (a move would keep the first folder's locked-down rights: Windows does not recompute them on a rename, only when a
-    /// file is newly made) and the first folder, copy included, is then deleted. It is the Spoke itself, with its own ordinary
-    /// rights, that moves the copy out of the second folder and deletes that one afterwards. Both folders are refused outright if
-    /// either already exists, rather than resolving a path a second time to change its rights (which is how an earlier version of
-    /// this fix could itself have been redirected) or trusting a folder's rights without having just set them: a pre-planted second
-    /// folder, left unchecked, would have let a same-user program steer the finished copy's own File.Copy into a folder of its own
-    /// choosing (a junction, say), even though the write itself stayed safe. The early exists-check alone only catches a folder
-    /// planted before the script starts; each folder is checked again, for a reparse point specifically, the moment it is made —
-    /// right before the export touches the first one and right before the copy touches the second — so a folder swapped in during
-    /// the run, however that window is reached, is refused the same way. Both folders are named from <paramref name="stagingId"/>
-    /// (picked by the asking process) and Windows' own system directory, never from the caller-supplied path this script does not
-    /// take.</summary>
+    /// <summary>Copies the events of a log that match a query into a new .evtx file. The folder the export happens in is made straight
+    /// under Windows' own system folder, not its Temp folder: nothing but an administrator may create anything there at all, so no
+    /// same-user program can plant a folder of its own first, however it tries. The folder's owner is Administrators and its rights
+    /// name only administrators, the system, and the asking user (<paramref name="userSid"/>) — and that user's own share of the
+    /// rights lets them look inside the folder and delete it, nothing more: they cannot write into it, replace it, or put anything
+    /// beside the file while the export is under way. Only once the export has finished are rights given on the finished file itself
+    /// (never the folder, so nothing else that might be in the folder is touched); that is the one single step that hands anything
+    /// over, and nothing before it can shorten the wait. The folder is refused outright if it already exists, rather than trusting
+    /// whatever rights it was given by whoever made it first, and is named from <paramref name="stagingId"/> (picked by the asking
+    /// process) and Windows' own system directory, never from the caller-supplied path this script does not take. A failure once the
+    /// folder exists has the script delete it itself, while it still holds an administrator's own rights to do so; it is the Spoke
+    /// itself, with its own now-limited rights, that moves the finished file out and deletes the folder afterwards.</summary>
     public static string CopyLog(string log, string query, string stagingId, string userSid) =>
-        Head + "$l=" + Data(log) + ";$q=" + Data(query) + ";" +
-        "$b=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp');" +
-        "$u='Spoke-Aedilis-'+" + Data(stagingId) + ";$t=[IO.Path]::Combine($b,$u);$m=$t+'-w';" +
-        "$i=[IO.Directory];if($i::Exists($m) -or $i::Exists($t)){exit 5};" +
-        "$h='D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)';" + StagingHelper +
-        "$c={param($p)try{$i::Delete($p,$true)}catch{}};" +
-        "$k={param($x,$y)$i::CreateDirectory($x,$y);if([IO.File]::GetAttributes($x) -band 1024){throw}};" +
-        "$n=& $e $h;& $k $m $n;" +
+        Head + "$l=" + Data(log) + ";$q=" + Data(query) + ";" + OwnFolder(stagingId, userSid) +
         "try{" +
         "$p=[IO.Path]::Combine($m,'log.evtx');" +
         "[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog($l,'LogName',$q,$p);" +
-        "$s=& $e ($h+'(A;OICI;FA;;;'+" + Data(userSid) + "+')');" +
-        "& $k $t $s;" +
-        "[IO.File]::Copy($p,[IO.Path]::Combine($t,'log.evtx'))" +
-        "}catch{& $c $t;throw}" +
-        "finally{& $c $m}" + Tail;
+        HandOver +
+        DropFolder + Tail;
 
     /// <summary>Starts a task now. <paramref name="path"/> is its folder and name, \Folder\Name.</summary>
     public static string RunTask(string path) => TaskHead + FindTask + Data(path) + ");$null=$t.Run($null)" + TaskTail;
@@ -168,24 +168,15 @@ public static class RightsScripts
     /// without rights: a <c>&lt;Tasks&gt;</c> with a <c>&lt;T&gt;</c> for each, holding in this order the path, state number, last run, last result,
     /// next run, description, author, account, run level and the task's own XML. A task that closes itself off while it is read is left out.
     ///
-    /// As <see cref="CopyLog"/>: the write itself happens in a folder only administrators and the system may even see; only once it
-    /// has finished does a second folder appear, made fresh and granted to the asking user's own SID (<paramref name="userSid"/>),
-    /// holding nothing but the finished copy. Both folders are named from <paramref name="stagingId"/> (picked by the asking process)
-    /// and Windows' own system directory; both are refused outright if already there, rather than reusing whatever rights either was
-    /// given by whoever made it first — and each is checked again, for a reparse point specifically, the moment it is made, so a
-    /// folder swapped in during the run is refused the same way a folder planted before the script starts already was. It is the
-    /// Spoke itself, with its own ordinary rights, that moves the copy out of the second
-    /// folder and deletes it afterwards. A failure at either step — the write itself, or the copy out of it — cleans up both
-    /// folders; a second try with the same <paramref name="stagingId"/> is refused outright by the check above, not by Windows
-    /// declining to overwrite a file.</summary>
+    /// As <see cref="CopyLog"/>: the folder the write happens in is made straight under Windows' own system folder, owned by
+    /// Administrators, with the asking user's own share of its rights (<paramref name="userSid"/>) limited to looking inside it and
+    /// deleting it — never to writing into it — until rights are given on the finished file itself, the one step that hands anything
+    /// over. Named from <paramref name="stagingId"/> (picked by the asking process) and Windows' own system directory; refused
+    /// outright if already there, rather than reusing whatever rights it was given by whoever made it first. A failure at either step
+    /// — the write itself, or giving rights on the file — has the script delete the folder itself while it still can; it is the
+    /// Spoke itself, with its own now-limited rights, that moves the copy out and deletes the folder afterwards.</summary>
     public static string ListAllTasks(string stagingId, string userSid) =>
-        TaskHead + "$b=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp');" +
-        "$u='Spoke-Aedilis-'+" + Data(stagingId) + ";$z=[IO.Path]::Combine($b,$u);$m=$z+'-w';" +
-        "$l=[IO.Directory];if($l::Exists($m) -or $l::Exists($z)){exit 5};" +
-        "$h='D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)';" + StagingHelper +
-        "$j={param($p)try{$l::Delete($p,$true)}catch{}};" +
-        "$k={param($x,$y)$l::CreateDirectory($x,$y);if([IO.File]::GetAttributes($x) -band 1024){throw}};" +
-        "$n=& $e $h;& $k $m $n;" +
+        TaskHead + OwnFolder(stagingId, userSid) +
         "try{" +
         "$p=[IO.Path]::Combine($m,'tasks.xml');$o=[IO.File]::Open($p,'CreateNew','Write');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
         "$q={param($x)try{[Xml.XmlConvert]::VerifyXmlChars([string]$x)}catch{''}};" +
@@ -193,11 +184,8 @@ public static class RightsScripts
         "$v=@($t.Path,[int]$t.State,$t.LastRunTime.ToString('o'),$t.LastTaskResult,$t.NextRunTime.ToString('o'),$a.Description,$a.Author,$(if($k.UserId){$k.UserId}else{$k.GroupId}),$k.RunLevel,$t.Xml);" +
         "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',(& $q $x))};$w.WriteEndElement()}catch{}};" +
         "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close();" +
-        "$y=& $e ($h+'(A;OICI;FA;;;'+" + Data(userSid) + "+')');" +
-        "& $k $z $y;" +
-        "[IO.File]::Copy($p,[IO.Path]::Combine($z,'tasks.xml'))" +
-        "}catch{& $j $z;throw}" +
-        "finally{& $j $m}" + TaskTail;
+        HandOver +
+        DropFolder + TaskTail;
 
     /// <summary>Switches a device on or off with Windows' own pnputil.exe. Windows refuses a device that the system cannot do without.</summary>
     /// <exception cref="ArgumentException">The instance id could be read as an option of pnputil, or holds a double quote or control character.</exception>

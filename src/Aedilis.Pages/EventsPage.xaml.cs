@@ -105,10 +105,13 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
 
     public static string DefaultCopyFolder => Path.Combine(Path.GetTempPath(), SingleInstance.Named("Spoke-Aedilis", SingleInstance.IsElevated));
 
-    /// <summary>Where the elevated copy of a log is exported to before the Spoke, with its own ordinary rights, moves it into
-    /// <see cref="CopyFolder"/> and deletes this folder: named the same way <see cref="RightsScripts.CopyLog"/> names it.</summary>
-    public static string StagingFolder(string stagingId) =>
-        Path.Combine(Path.GetDirectoryName(Environment.SystemDirectory)!, "Temp", "Spoke-Aedilis-" + stagingId);
+    /// <summary>Where the elevated copy of a log is exported to before the Spoke, with its own rights (limited, once the export is
+    /// done, to looking inside this one folder and deleting it), moves the file into <see cref="CopyFolder"/> and deletes this
+    /// folder: named the same way <see cref="RightsScripts.CopyLog"/> names it, straight under Windows' own system folder.</summary>
+    public static string StagingFolder(string stagingId) => Path.Combine(StagingParent, "Spoke-Aedilis-" + stagingId);
+
+    /// <summary>Windows' own system folder; a test names one of its own, because no program without rights can write there.</summary>
+    public static string StagingParent { get; set; } = Path.GetDirectoryName(Environment.SystemDirectory)!;
 
     /// <summary>Deletes the copies of logs that an earlier run left behind because it was ended by force.</summary>
     public static void DeleteLeftoverCopies(string folder)
@@ -117,6 +120,23 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         {
             if (!Directory.Exists(folder)) return;
             foreach (string file in Directory.EnumerateFiles(folder, "*.evtx")) TryDelete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // a folder that cannot be listed must not keep the program from starting
+        }
+    }
+
+    /// <summary>Deletes the staging folders (<see cref="StagingFolder"/>, shared by <see cref="RightsScripts.CopyLog"/> and
+    /// <see cref="RightsScripts.ListAllTasks"/>) that an earlier run left behind under Windows' own system folder because it was
+    /// ended by force before it could move its file out and delete its own folder. Nothing else cleans these up the way Windows
+    /// cleans its own Temp folder, and the asking user's own rights on a folder it once asked for (look inside it, delete it) are
+    /// enough to remove it here.</summary>
+    public static void DeleteLeftoverStagingFolders()
+    {
+        try
+        {
+            foreach (string folder in Directory.EnumerateDirectories(StagingParent, "Spoke-Aedilis-*")) TryDeleteFolder(folder);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -196,8 +216,9 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
                     : $"{RightsOutcomes.WindowsMessage(code)} {Texts.Say(Phrase.WindowsError, code)}");
             return;
         }
-        // the script left the copy in a folder of its own, under Windows' own temp folder: moved out here, with the Spoke's own
-        // ordinary rights, because the script must never write to a path the asking process gave it (card 4274A, the redirect fix)
+        // the script left the copy in a folder of its own, straight under Windows' own system folder: moved out here, with the
+        // Spoke's own rights (now limited to this one folder), because the script must never write to a path the asking process
+        // gave it (card 4274A, the redirect fix)
         string staging = StagingFolder(stagingId);
         try
         {
