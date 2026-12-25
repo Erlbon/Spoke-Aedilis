@@ -347,6 +347,28 @@ public class RightsTests
     }
 
     [Fact]
+    public void The_copy_of_all_tasks_refuses_a_handoff_folder_that_is_already_there()
+    {
+        // the handoff folder must be refused exactly like the write-time one: CreateDirectory does nothing to an existing folder's
+        // rights, so a same-user program that pre-plants the handoff folder as a junction could have the elevated File.Copy follow
+        // it to a folder of its own choosing, even though the write itself was safe
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Ghost + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId));
+            string script = Redirected(RightsScripts.ListAllTasks(stagingId, UserSid), own.FullName);
+            Assert.NotEqual(0, RunPlain(script));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "tasks.xml")));
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
     public void The_copy_of_all_tasks_never_grants_the_asking_user_any_right_on_the_write_time_folder()
     {
         // the whole point of the write-time folder: the security descriptor it is made with (built from $h alone) names only
@@ -395,6 +417,27 @@ public class RightsTests
             var own = work.CreateSubdirectory("own");
             string stagingId = Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId + "-w"));
+            string script = RightsScripts.CopyLog("Application", Query, stagingId, UserSid);
+            Assert.NotEqual(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "log.evtx")));
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_copy_of_a_log_refuses_a_handoff_folder_that_is_already_there()
+    {
+        // same reasoning as ListAllTasks: a pre-planted handoff folder (a junction, say) would have the elevated File.Copy follow
+        // it, even though the write-time folder's own check already keeps the write itself safe
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId));
             string script = RightsScripts.CopyLog("Application", Query, stagingId, UserSid);
             Assert.NotEqual(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
             Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "log.evtx")));
