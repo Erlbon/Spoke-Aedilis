@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Principal;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -147,14 +148,15 @@ public partial class TasksPage : UserControl, IToolPage
             Status.End(Texts.Say(Phrase.CouldNotMakeCopyFolder, e.Message));
             return;
         }
-        string file = Path.Combine(CopyFolder, Guid.NewGuid().ToString("N") + ".xml");
+        string stagingId = Guid.NewGuid().ToString("N");
+        string file = Path.Combine(CopyFolder, stagingId + ".xml");
         _busy = true;
         UpdateActions();
         Status.Begin(Texts.Say(Phrase.WaitingForWindows));
         int code;
         try
         {
-            code = await Elevate(RightsScripts.ListAllTasks(file));
+            code = await Elevate(RightsScripts.ListAllTasks(stagingId, WindowsIdentity.GetCurrent().User!.Value));
         }
         finally
         {
@@ -163,12 +165,28 @@ public partial class TasksPage : UserControl, IToolPage
         var outcome = RightsOutcomes.Of(code);
         if (outcome != RightsOutcome.Done)
         {
-            TryDelete(file);   // Windows' PowerShell may have got as far as a part of it
             UpdateActions();
             Status.End(outcome == RightsOutcome.Cancelled
                 ? Texts.Say(Phrase.AnsweredNo)
                 : Texts.Say(Phrase.CouldNotReadAllTasks, outcome == RightsOutcome.NoReason ? Texts.Say(Phrase.PowerShellNoReason) : Words(code)));
             return;
+        }
+        // the script left the copy in a folder of its own, under Windows' own temp folder: moved out here, with the Spoke's own
+        // ordinary rights, because the script must never write to a path the asking process gave it (card 4274A, the redirect fix)
+        string staging = EventsPage.StagingFolder(stagingId);
+        try
+        {
+            File.Move(Path.Combine(staging, "tasks.xml"), file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            UpdateActions();
+            Status.End(Texts.Say(Phrase.CouldNotReadAllTasks, e.Message));
+            return;
+        }
+        finally
+        {
+            TryDeleteFolder(staging);
         }
         _loading = true;
         UpdateActions();
@@ -215,6 +233,17 @@ public partial class TasksPage : UserControl, IToolPage
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // left for DeleteLeftoverCopies at the next start
+        }
+    }
+
+    private static void TryDeleteFolder(string folder)
+    {
+        try
+        {
+            Directory.Delete(folder, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

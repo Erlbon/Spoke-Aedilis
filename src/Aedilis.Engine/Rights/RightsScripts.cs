@@ -143,15 +143,26 @@ public static class RightsScripts
 
     /// <summary>Writes every task of this PC, the ones that only an administrator may see too, into a new XML file that the Spoke reads
     /// without rights: a <c>&lt;Tasks&gt;</c> with a <c>&lt;T&gt;</c> for each, holding in this order the path, state number, last run, last result,
-    /// next run, description, author, account, run level and the task's own XML. Windows will not write over a file, so
-    /// <paramref name="file"/> must not exist. A task that closes itself off while it is read is left out.</summary>
-    public static string ListAllTasks(string file) =>
-        TaskHead + "$o=[IO.File]::Open(" + Data(file) + ",'CreateNew','Write','None');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
+    /// next run, description, author, account, run level and the task's own XML. A task that closes itself off while it is read is left out.
+    ///
+    /// As <see cref="CopyLog"/>: the elevated script never writes to a path the asking process gave it. It only ever writes inside one
+    /// folder of its own, named from <paramref name="stagingId"/> (picked by the asking process) and from Windows' own system directory,
+    /// granted to administrators, the system and the asking user's own SID (<paramref name="userSid"/>). It is the Spoke itself, with
+    /// its own ordinary rights, that moves the copy out of this folder and deletes the folder afterwards. This folder is deleted here
+    /// only when the write itself failed (Windows will not write over the file, so a second try with the same <paramref name="stagingId"/>
+    /// fails here too).</summary>
+    public static string ListAllTasks(string stagingId, string userSid) =>
+        TaskHead + "$z=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp','Spoke-Aedilis-'+" + Data(stagingId) + ");" +
+        "$y=[Security.AccessControl.DirectorySecurity]::new();$y.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;'+" +
+        Data(userSid) + "+')');" +
+        "$null=[IO.Directory]::CreateDirectory($z,$y);" +
+        "try{$o=[IO.File]::Open([IO.Path]::Combine($z,'tasks.xml'),'CreateNew','Write','None');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
         "$q={param($x)try{[Xml.XmlConvert]::VerifyXmlChars([string]$x)}catch{''}};" +
         "$f={param($g)foreach($t in $g.GetTasks(1)){try{$i=$t.Definition;$a=$i.RegistrationInfo;$k=$i.Principal;" +
         "$v=@($t.Path,[int]$t.State,$t.LastRunTime.ToString('o'),$t.LastTaskResult,$t.NextRunTime.ToString('o'),$a.Description,$a.Author,$(if($k.UserId){$k.UserId}else{$k.GroupId}),$k.RunLevel,$t.Xml);" +
         "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',(& $q $x))};$w.WriteEndElement()}catch{}};" +
-        "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close()" + TaskTail;
+        "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close()}" +
+        "catch{try{[IO.Directory]::Delete($z,$true)}catch{};throw}" + TaskTail;
 
     /// <summary>Switches a device on or off with Windows' own pnputil.exe. Windows refuses a device that the system cannot do without.</summary>
     /// <exception cref="ArgumentException">The instance id could be read as an option of pnputil, or holds a double quote or control character.</exception>
