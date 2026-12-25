@@ -1,7 +1,7 @@
 # Spoke-Aedilis
 
-The administration tools of Windows, in one window with a strip of pages: **Services**, **Events** and **Tasks** are
-built; Devices and Registry open Windows' own tool until their pages are. A Spoke of
+The administration tools of Windows, in one window with a strip of pages: **Services**, **Events**, **Tasks** and **Devices** are
+built; Registry opens Windows' own tool until its page is. A Spoke of
 [Roda](https://github.com/Erlbon/Roda). *Aedilis* is Latin for the aedile, the Roman official who kept the city's
 buildings, streets and markets in order. Like every Roda Spoke, it has a repository and a licence of its own: Apache 2.0.
 
@@ -34,6 +34,11 @@ administrator's name and password, a physical PC, Windows 10, a screen reader.
   filtered by All, Running, Disabled or Failed last time, with or without Windows' own, sorted by any column; copy a
   task, save the list as `.csv`, export a task as `.xml`. It changes nothing yet: a button opens Windows' own Task
   Scheduler for that. Windows leaves out the tasks that only an administrator may see.
+- **Devices.** The devices Windows knows, by class, with their driver (version, date, provider), whether they work and,
+  for one that does not, Windows' problem number in words; searched (name, class, maker, hardware id), filtered by All,
+  With a problem or Disabled, with or without the devices that are not connected now (hidden by default, as in Device
+  Manager); copy a device, save the list as `.csv`. It changes nothing yet: a button opens Windows' own Device Manager
+  for that.
 - **The window.** One window for each Windows session. Roda's look (Metal Light or Dark, from Roda's settings) and
   words (English and Norwegian, from Roda's language). Every button, box and list has a name for a screen reader, tested
 in both languages; not tried with a real screen reader.

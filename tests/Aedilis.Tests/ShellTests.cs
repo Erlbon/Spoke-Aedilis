@@ -19,7 +19,8 @@ public class ShellTests
     {
         AedilisPage.Services => MadeServices(),
         AedilisPage.Events => MadeEvents(),
-        _ => new TasksPage(false, () => [TasksTests.Made("Backup")]),
+        AedilisPage.Tasks => new TasksPage(false, () => [TasksTests.Made("Backup")]),
+        _ => new DevicesPage(false, () => [DevicesTests.Made("Keyboard")]),
     };
 
     [Fact]
@@ -47,6 +48,10 @@ public class ShellTests
         PageActions.Click(shell.TasksTab);
         Assert.IsType<TasksPage>(shell.Shown);
         Assert.Equal("sel", shell.TasksTab.Tag);
+
+        PageActions.Click(shell.DevicesTab);
+        Assert.IsType<DevicesPage>(shell.Shown);
+        Assert.Equal("sel", shell.DevicesTab.Tag);
     });
 
     [Fact]
@@ -56,10 +61,9 @@ public class ShellTests
         using var shell = new ShellView(false, Made) { OpenTool = opened.Add };
         await shell.ShowPageAsync(AedilisPage.Events);
 
-        PageActions.Click(shell.DevicesButton);
         PageActions.Click(shell.RegistryButton);
 
-        Assert.Equal(new[] { "devmgmt.msc", "regedit.exe" }, opened);
+        Assert.Equal(new[] { "regedit.exe" }, opened);
         Assert.Equal(AedilisPage.Events, shell.Current);
         Assert.IsType<EventsPage>(shell.Shown);
     });
@@ -74,8 +78,8 @@ public class ShellTests
             await shell.ShowPageAsync(AedilisPage.Services);
 
             Assert.Empty(PageActions.Unnamed(shell));
-            Assert.Equal(Texts.Say(Phrase.Devices), AutomationProperties.GetName(shell.DevicesButton));
-            Assert.Equal(Texts.Say(Phrase.OpensWindowsTool), AutomationProperties.GetHelpText(shell.DevicesButton));
+            Assert.Equal(Texts.Say(Phrase.Registry), AutomationProperties.GetName(shell.RegistryButton));
+            Assert.Equal(Texts.Say(Phrase.OpensWindowsTool), AutomationProperties.GetHelpText(shell.RegistryButton));
             Assert.Equal(Texts.Say(Phrase.Selected), AutomationProperties.GetItemStatus(shell.ServicesTab));
         }
         Texts.Language = "en";
@@ -87,6 +91,7 @@ public class ShellTests
     [InlineData("events", AedilisPage.Events, null)]
     [InlineData("EVENTS", AedilisPage.Events, null)]
     [InlineData("tasks", AedilisPage.Tasks, null)]
+    [InlineData("devices", AedilisPage.Devices, null)]
     [InlineData("a-page-that-does-not-exist", AedilisPage.Services, null)]
     [InlineData("--settings settings.json events", AedilisPage.Events, "settings.json")]
     [InlineData("events --settings", AedilisPage.Events, null)]
