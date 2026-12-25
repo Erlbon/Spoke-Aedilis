@@ -92,10 +92,16 @@ public static class RightsScripts
     }
 
     /// <summary>Copies the events of a log that match a query into a new .evtx file, which the Spoke then reads without rights.
-    /// Windows will not write over a file, so <paramref name="file"/> must not exist.</summary>
+    /// Windows will not write over a file, so <paramref name="file"/> must not exist. The file belongs to the account that has the rights
+    /// (administrators and the system), so <paramref name="userSid"/>, the account that asked, is given the right to delete it: the page
+    /// removes the copy when it is done with it, and without the rule that is refused for good.</summary>
     public static string CopyLog(string log, string query, string file, string userSid) =>
         Head + "[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog(" +
-        Data(log) + ",'LogName'," + Data(query) + "," + Data(file) + ")" + Tail;
+        Data(log) + ",'LogName'," + Data(query) + ",($f=" + Data(file) + "));" +
+        "$a=[IO.File]::GetAccessControl($f);" +
+        "$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new(" + Data(userSid) + ")," +
+        "[Security.AccessControl.FileSystemRights]::Delete,[Security.AccessControl.AccessControlType]::Allow));" +
+        "[IO.File]::SetAccessControl($f,$a)" + Tail;
 
     /// <summary>Starts a task now. <paramref name="path"/> is its folder and name, \Folder\Name.</summary>
     public static string RunTask(string path) => TaskHead + FindTask + Data(path) + ");$null=$t.Run($null)" + TaskTail;
