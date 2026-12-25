@@ -123,10 +123,12 @@ public class RightsTests
     }
 
     [Fact]
-    public void Every_script_is_valid_PowerShell()
+    public void Every_script_is_valid_PowerShell_and_names_no_command_that_has_to_be_looked_up()
     {
         var scripts = Hostile.Where(ScCanCarry).Take(2).Append("Spooler").SelectMany(ScriptsFor).ToList();
-        Assert.Equal(0, ParseErrors(scripts));
+        var (errors, commands) = Parse(scripts);
+        Assert.Equal(0, errors);
+        Assert.Equal(["ForEach-Object"], commands);   // part of PowerShell's core, always loaded
     }
 
     [Fact]
@@ -138,6 +140,29 @@ public class RightsTests
         Assert.Equal(1060, RunPlain(RightsScripts.Restart([ghost])));
         Assert.Equal(1060, RunPlain(RightsScripts.SetStartup(ghost, StartKind.AutomaticDelayed)));
         Assert.Equal(1060, RunPlain(RightsScripts.SetManualAndStart(ghost)));
+    }
+
+    [Fact]
+    public void A_script_runs_no_program_that_a_user_has_planted_under_the_name_of_a_PowerShell_command()
+    {
+        // PowerShell looks through the PATH, whose folders a user can write to, before it loads the module a command lives in:
+        // a planted Add-Type.cmd ran with the rights the script was given
+        string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        string marker = Path.Combine(folder, "ran.txt");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "Add-Type.cmd"), "@echo ran>\"" + marker + "\"\r\n");
+            string ghost = Ghost + Guid.NewGuid().ToString("N");
+            int start = RunPlain(RightsScripts.Start(ghost), folder);
+            int stop = RunPlain(RightsScripts.Stop([ghost]), folder);
+            Assert.False(File.Exists(marker), "a planted program ran");
+            Assert.Equal([1060, 1060], [start, stop]);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     [Fact]
@@ -189,13 +214,14 @@ public class RightsTests
     }
 
     // Runs a script as the current user, with no rights and no window. Only scripts that name a ghost are ever run.
-    private static int RunPlain(string script)
+    private static int RunPlain(string script, string? pathFirst = null)
     {
         Assert.Contains(Ghost, string.Join(' ', DataIn(script)));
         var info = new ProcessStartInfo(Elevation.PowerShell, RightsScripts.CommandLine(script))
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
         };
+        if (pathFirst != null) info.Environment["PATH"] = pathFirst + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         using var process = Process.Start(info)!;
         process.StandardOutput.ReadToEnd();
         process.StandardError.ReadToEnd();
@@ -203,12 +229,13 @@ public class RightsTests
         return process.ExitCode;
     }
 
-    // PowerShell's own parser reads the scripts and counts their syntax errors; nothing is run
-    private static int ParseErrors(IEnumerable<string> scripts)
+    // PowerShell's own parser reads the scripts: how many syntax errors, and which commands they call by name; nothing is run
+    private static (int Errors, IReadOnlyList<string> Commands) Parse(IEnumerable<string> scripts)
     {
         string list = string.Join(",", scripts.Select(s => "'" + Convert.ToBase64String(Encoding.UTF8.GetBytes(s)) + "'"));
         string probe = "$total=0;foreach($b in @(" + list + ")){$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b));$k=$null;$e=$null;" +
-                       "[void][Management.Automation.Language.Parser]::ParseInput($t,[ref]$k,[ref]$e);$total+=$e.Count};exit $total";
+                       "$a=[Management.Automation.Language.Parser]::ParseInput($t,[ref]$k,[ref]$e);$total+=$e.Count;" +
+                       "$a.FindAll({$args[0] -is [Management.Automation.Language.CommandAst]},$true)|ForEach-Object{$_.GetCommandName()}};exit $total";
         var info = new ProcessStartInfo(Elevation.PowerShell, "-NoProfile -NonInteractive -Command -")
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -216,9 +243,9 @@ public class RightsTests
         using var process = Process.Start(info)!;
         process.StandardInput.WriteLine(probe);
         process.StandardInput.Close();
-        process.StandardOutput.ReadToEnd();
+        string names = process.StandardOutput.ReadToEnd();
         process.StandardError.ReadToEnd();
         process.WaitForExit();
-        return process.ExitCode;
+        return (process.ExitCode, names.Split(["\r", "\n"], StringSplitOptions.RemoveEmptyEntries).Distinct().ToList());
     }
 }
