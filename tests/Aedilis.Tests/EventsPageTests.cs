@@ -114,6 +114,22 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     });
 
     [Fact]
+    public Task A_saved_file_that_Windows_refuses_is_said_in_Windows_words_and_offers_no_question_for_rights() => UiThread.Run(async () =>
+    {
+        Texts.Language = "en";
+        string file = Path.Combine(Path.GetTempPath(), "refused-" + Guid.NewGuid().ToString("N") + ".evtx");
+        var log = FakeLog.Of(10);
+        log.NeedsRightsFor = file;
+        using var page = Page(log);
+        await page.LoadAsync();
+
+        await page.OpenFileAsync(file);
+
+        Assert.Equal(Visibility.Collapsed, page.NoticeButtons.Visibility);
+        Assert.Equal(Texts.Say(Phrase.CouldNotReadLog, Path.GetFileName(file), $"The log {file} needs administrator rights."), page.Status.Text);
+    });
+
+    [Fact]
     public Task Stop_keeps_what_was_read_so_far_says_so_and_lets_Show_older_events_go_on_after_it() => UiThread.Run(async () =>
     {
         Texts.Language = "en";

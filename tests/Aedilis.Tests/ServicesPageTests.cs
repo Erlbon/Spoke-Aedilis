@@ -340,16 +340,15 @@ public class ServicesPageTests
         int reads = 0;
         var page = new ServicesPage(false, () => { Interlocked.Increment(ref reads); return Made(); }) { Elevate = new MadeUpWindows(code).Ask };
         await page.LoadAsync();
-        Pick(page, "Spooler");
+        Pick(page, "BITS");
 
-        PageActions.Click(page.StopButton);
-        PageActions.Click(page.StripButtons[0]);
+        PageActions.Click(page.StartButton);
         await page.Changed;
 
-        Assert.Equal($"{Texts.Say(words, "Print Spooler")} {Texts.Say(Phrase.WindowsError, code)}", page.ChangeText.Text);
+        Assert.Equal($"{Texts.Say(words, "Background Intelligent Transfer Service")} {Texts.Say(Phrase.WindowsError, code)}", page.ChangeText.Text);
         Same([Texts.Say(Phrase.Close)], Names(page.StripButtons));
         Assert.Equal(2, reads);
-        Assert.Equal("Spooler", page.Picked?.Name);
+        Assert.Equal("BITS", page.Picked?.Name);
     });
 
     [Fact]
@@ -418,6 +417,21 @@ public class ServicesPageTests
 
         Assert.Equal(RightsScripts.SetManualAndStart("BITS"), windows.Scripts[1]);
         Assert.Equal(Texts.Say(Phrase.ServiceStarted, "Background Intelligent Transfer Service"), page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_refusal_in_a_chain_is_said_in_Windows_words_with_no_service_blamed_and_offers_no_way_out_for_the_one_picked() => UiThread.Run(async () =>
+    {
+        var page = new ServicesPage(false, Made) { Elevate = new MadeUpWindows(1058).Ask };
+        await page.LoadAsync();
+        Pick(page, "Spooler");
+
+        PageActions.Click(page.RestartButton);
+        PageActions.Click(page.StripButtons[0]);
+        await page.Changed;
+
+        Assert.Equal($"{RightsOutcomes.WindowsMessage(1058)} {Texts.Say(Phrase.WindowsError, 1058)} {Texts.Say(Phrase.ChainNote, "Print Spooler")}", page.ChangeText.Text);
+        Same([Texts.Say(Phrase.Close)], Names(page.StripButtons));
     });
 
     [Fact]
