@@ -107,8 +107,15 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     /// <summary>Deletes the copies of logs that an earlier run left behind because it was ended by force.</summary>
     public static void DeleteLeftoverCopies(string folder)
     {
-        if (!Directory.Exists(folder)) return;
-        foreach (string file in Directory.EnumerateFiles(folder, "*.evtx")) TryDelete(file);
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            foreach (string file in Directory.EnumerateFiles(folder, "*.evtx")) TryDelete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // a folder that cannot be listed must not keep the program from starting
+        }
     }
 
     public void FocusSearch()
@@ -149,7 +156,15 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     {
         var log = CurrentLog;
         string file = Path.Combine(CopyFolder, Guid.NewGuid().ToString("N") + ".evtx");
-        Directory.CreateDirectory(CopyFolder);
+        try
+        {
+            Directory.CreateDirectory(CopyFolder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _message = Texts.Say(Phrase.CouldNotMakeCopyFolder, e.Message);
+            return;
+        }
         _message = null;
         _asking = true;
         UpdateEnabled();

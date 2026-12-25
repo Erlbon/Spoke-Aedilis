@@ -36,8 +36,15 @@ public sealed class SpokeSettings
         set
         {
             _data = _data with { TaskBackupFolder = value };
-            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-            File.WriteAllText(_file, JsonSerializer.Serialize(_data));
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+                File.WriteAllText(_file, JsonSerializer.Serialize(_data));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // the folder is used until the program ends and asked for again at the next start
+            }
         }
     }
 }

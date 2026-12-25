@@ -486,6 +486,29 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     });
 
     [Fact]
+    public Task A_copy_folder_that_cannot_be_made_is_said_and_Windows_is_not_asked() => UiThread.Run(async () =>
+    {
+        var (page, _, windows, folder) = await SecurityPage(0);
+        string blocker = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(blocker, "a file where a folder is needed");
+        try
+        {
+            page.CopyFolder = Path.Combine(blocker, "copy");
+
+            await Click(page, page.AskRightsButton);
+
+            Assert.Empty(windows.Asked);
+            Assert.StartsWith("Could not make a folder for the copy: ", page.Status.Text);
+            Assert.True(page.AskRightsButton.IsEnabled);
+        }
+        finally
+        {
+            page.Dispose();
+            File.Delete(blocker);
+        }
+    });
+
+    [Fact]
     public void Copies_an_earlier_run_left_behind_are_deleted_and_nothing_else_in_the_folder()
     {
         string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));

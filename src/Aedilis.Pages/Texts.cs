@@ -26,7 +26,7 @@ public enum Phrase
     StopOthersQuestion, RestartOthersQuestion, StopAll, RestartAll, StartupQuestion, SetManualAndStart,
     RefusedAccess, RefusedOthersNeedIt, RefusedNoAnswer, RefusedDisabled, RefusedGone, RefusedBusy, RefusedDependency, RefusedLogon,
     RefusedDependencyMissing, RefusedTimedOut, RefusedNoReason, RefusedOther, ChainNote, PowerShellNoReason,
-    AskForRights, BackTo, CopyOfLog, CouldNotCopyLog, OpenWindowsEventViewer,
+    AskForRights, BackTo, CopyOfLog, CouldNotCopyLog, CouldNotMakeCopyFolder, OpenWindowsEventViewer,
     // tasks: columns, filter, details, status
     SearchTasks, TaskFailed, ColFolder, ColLastRun, ColLastResult, ColNextRun, HideWindowsTasks, HideWindowsTasksTip, PickTask,
     TaskReady, TaskRunning, TaskDisabled, TaskQueued, TaskUnknown, RunsAs, WithHighestRights, Author, WhenItRuns, WhatItDoes, Never, StartsIn,
@@ -220,6 +220,7 @@ public static class Texts
         [Phrase.CopyOfLog] = ("The last 7 days of the {0} log, from a copy made at {1}. Refresh asks Windows again.",
                               "De siste 7 dagene av loggen {0}, fra en kopi laget {1}. Oppdater spør Windows på nytt."),
         [Phrase.CouldNotCopyLog] = ("Windows would not copy the {0} log: {1}", "Windows ville ikke kopiere loggen {0}: {1}"),
+        [Phrase.CouldNotMakeCopyFolder] = ("Could not make a folder for the copy: {0}", "Kunne ikke lage en mappe for kopien: {0}"),
         [Phrase.OpenWindowsEventViewer] = ("Open Windows' Event Viewer", "Åpne Windows' Hendelsesvisning"),
 
         [Phrase.SearchTasks] = ("Search tasks", "Søk i oppgaver"),
