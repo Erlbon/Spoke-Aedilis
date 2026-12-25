@@ -24,6 +24,9 @@ public class RightsTests
 
     private const string Query = "*[System[TimeCreated[@SystemTime>='2026-12-17T21:00:00.000Z']]]";
 
+    // made up, so that no file can already hold a rule for it
+    private const string UserSid = "S-1-5-21-1004336348-1177238915-682003330-1001";
+
     // every builder that takes a name; the ones marked go through sc.exe or pnputil, which cannot carry a double quote or a control character
     private static readonly (Func<string, string> Build, bool ThroughSc)[] Builders =
     [
@@ -31,7 +34,7 @@ public class RightsTests
         (n => RightsScripts.Stop([n]), false),
         (n => RightsScripts.Stop(["Other one", n, "Third"]), false),
         (n => RightsScripts.Restart(["Other one", n]), false),
-        (n => RightsScripts.CopyLog(n, Query, Path.Combine(Path.GetTempPath(), "x y", n + ".evtx")), false),
+        (n => RightsScripts.CopyLog(n, Query, Guid.NewGuid().ToString("N"), UserSid), false),
         (n => RightsScripts.RunTask(n), false),
         (n => RightsScripts.EndTask(n), false),
         (n => RightsScripts.SetTaskEnabled(n, true), false),
@@ -190,16 +193,15 @@ public class RightsTests
     }
 
     [Fact]
-    public void A_log_that_does_not_exist_gives_Windows_number_for_it_and_writes_no_file()
+    public void A_log_that_does_not_exist_gives_Windows_number_for_it_and_leaves_no_folder_behind()
     {
         var work = Directory.CreateTempSubdirectory("aedilis-tests-");
         try
         {
             var own = work.CreateSubdirectory("own");
-            string file = Path.Combine(work.FullName, "copy.evtx");
-            Assert.Equal(15007, RunPlain(Redirected(RightsScripts.CopyLog(Ghost + "log", "*", file), own.FullName)));
-            Assert.False(File.Exists(file));
-            Assert.Empty(own.GetFileSystemInfos());
+            string script = RightsScripts.CopyLog(Ghost + "log", "*", Guid.NewGuid().ToString("N"), UserSid);
+            Assert.Equal(15007, RunPlain(Redirected(script, own.FullName)));
+            Assert.Empty(own.GetFileSystemInfos());   // the folder the failed export made is cleaned up by the script itself
         }
         finally
         {
@@ -320,22 +322,24 @@ public class RightsTests
     }
 
     [Fact]
-    public void The_copy_of_a_log_is_a_new_file_with_the_folder_s_rights_and_the_script_sets_none()
+    public void The_copy_of_a_log_is_left_in_a_folder_the_script_never_writes_outside_of_and_does_not_delete()
     {
-        // Windows gives an exported file rights for administrators only (found in a VM, 25 Dec 2026), so the log is exported where only
-        // administrators can write and copied out: the copy gets the rights of the folder it lands in
+        // the script must never write to a path the asking process gave it (the chosen-name redirect, found 25 Dec 2026): it only
+        // ever writes inside the one folder it makes for itself, and leaves the copy there for the Spoke's own ordinary rights to
+        // move out and the folder for it to delete; the asking user's SID is on the folder so that moving and deleting it may
         var work = Directory.CreateTempSubdirectory("aedilis-tests-");
         try
         {
             var own = work.CreateSubdirectory("own");
-            string file = Path.Combine(work.FullName, "copy.evtx");
-            string script = RightsScripts.CopyLog("Application", Query, file);
+            string stagingId = Guid.NewGuid().ToString("N");
+            string script = RightsScripts.CopyLog("Application", Query, stagingId, UserSid);
             Assert.DoesNotContain("SetAccessControl", script);
             Assert.DoesNotContain("$env:", script);   // the process with rights takes the user's environment
             Assert.Equal(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
-            Assert.True(File.Exists(file));
-            Assert.Empty(own.GetFileSystemInfos());
-            Assert.Empty(new FileInfo(file).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier)));
+            string staging = Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId);
+            Assert.True(File.Exists(Path.Combine(staging, "log.evtx")));
+            var rules = new DirectoryInfo(staging).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier));
+            Assert.Contains(rules.Cast<FileSystemAccessRule>(), r => r.IdentityReference.Value == UserSid && r.AccessControlType == AccessControlType.Allow);
         }
         finally
         {
@@ -346,9 +350,8 @@ public class RightsTests
     [Fact]
     public void The_longest_copy_of_a_log_still_fits_in_one_command_line()
     {
-        // a log's name has at most 255 characters (Windows' limit, from memory)
-        string longest = RightsScripts.CopyLog(new string('x', 255), Query,
-            Path.Combine(Path.GetTempPath(), new string('u', 100), "Spoke-Aedilis", Guid.NewGuid().ToString("N") + ".evtx"));
+        // a log's name has at most 255 characters (Windows' limit, from memory); the staging id is always a plain 32-character guid
+        string longest = RightsScripts.CopyLog(new string('x', 255), Query, Guid.NewGuid().ToString("N"), UserSid);
         Assert.True(RightsScripts.CommandLine(longest).Length <= RightsScripts.MaxCommandLine);
     }
 
@@ -439,12 +442,12 @@ public class RightsTests
         return Run(script, pathFirst);
     }
 
-    // The one script run without a ghost: a copy of the Application log (anybody may read it) into the temp folder; it changes nothing.
+    // The one script run without a ghost: a copy of the Application log (anybody may read it); it changes nothing outside its own folder.
     private static int RunCopyOfApplicationLog(string script)
     {
         var data = DataIn(script);
         Assert.Equal("Application", data[0]);
-        Assert.StartsWith(Path.GetTempPath(), data[2]);
+        Assert.Equal(32, data[2].Length);   // the staging id: a guid, "N" format
         return Run(script, null);
     }
 
@@ -455,7 +458,7 @@ public class RightsTests
     private static string Redirected(string script, string folder)
     {
         Assert.Contains(OwnFolderIn, script);
-        Assert.Contains("('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')", script);   // nothing inherited, nobody else listed
+        Assert.Contains("'D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;'", script);   // nothing inherited, nobody else but the asking user listed
         return script.Replace(OwnFolderIn, "'" + folder.Replace("'", "''") + "'")
             .Replace(";;;BA)", ";;;" + WindowsIdentity.GetCurrent().User!.Value + ")");
     }

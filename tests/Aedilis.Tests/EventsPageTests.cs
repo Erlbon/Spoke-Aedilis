@@ -297,12 +297,14 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     private static void Choose(EventsPage page, string log) =>
         page.LogBox.SelectedIndex = page.LogBox.Items.Cast<object>().ToList().FindIndex(item => item.ToString()!.StartsWith(log));
 
-    /// <summary>What a copy script was given: the log, the query, and the file, in the order the script holds them
-    /// (base64 between quotes).</summary>
+    /// <summary>What a copy script was given: the log, the query, the staging id and the asking user's SID, in the order the script
+    /// holds them (base64 between quotes).</summary>
     private static string[] DataIn(string script) =>
         Regex.Matches(script, @"\(& \$d '([^']*)'\)").Select(m => Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value))).ToArray();
 
-    /// <summary>Windows' PowerShell, made up: it writes the copy file the script names, as Windows would, and answers with the exit codes given.</summary>
+    /// <summary>Windows' PowerShell, made up: it writes the copy into the staging folder the script names, as Windows would (never into
+    /// the Spoke's own copy folder, which only the Spoke itself, with its own ordinary rights, ever writes to), and answers with the
+    /// exit codes given.</summary>
     private sealed class MadeUpCopier(params int[] answers)
     {
         public List<string[]> Asked { get; } = [];
@@ -312,10 +314,18 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
             var data = DataIn(script);
             Asked.Add(data);
             int code = answers[Math.Min(Asked.Count - 1, answers.Length - 1)];
-            if (code == 0) File.WriteAllText(data[2], "a copy");
+            if (code == 0)
+            {
+                string staging = EventsPage.StagingFolder(data[2]);
+                Directory.CreateDirectory(staging);
+                File.WriteAllText(Path.Combine(staging, "log.evtx"), "a copy");
+            }
             return Task.FromResult(code);
         }
     }
+
+    // where the Spoke itself, with its own ordinary rights, moves the copy to, once a script's data names the staging id it used
+    private static string CopyFileFor(string folder, string[] data) => Path.Combine(folder, data[2] + ".evtx");
 
     private static async Task<(EventsPage Page, FakeLog Log, MadeUpCopier Windows, string Folder)> SecurityPage(params int[] answers)
     {
@@ -348,9 +358,8 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
             var data = Assert.Single(windows.Asked);
             Assert.Equal("Security", data[0]);
             Assert.Contains("@SystemTime>='", data[1]);
-            Assert.Equal(folder, Path.GetDirectoryName(data[2]));
-            Assert.Equal(".evtx", Path.GetExtension(data[2]));
-            Assert.Equal(EventSource.File(data[2]), log.Opened.Last().Source);
+            string file = CopyFileFor(folder, data);
+            Assert.Equal(EventSource.File(file), log.Opened.Last().Source);
             Assert.NotEmpty(page.Shown);
             Assert.Equal(Visibility.Collapsed, page.Notice.Visibility);
             Assert.Equal(Visibility.Collapsed, page.NoticeButtons.Visibility);
@@ -371,7 +380,7 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         try
         {
             await Click(page, page.AskRightsButton);
-            string first = windows.Asked[0][2];
+            string first = CopyFileFor(folder, windows.Asked[0]);
             Assert.True(File.Exists(first));
 
             page.ErrorToggle.IsChecked = true;
@@ -382,7 +391,7 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
             await page.SettledAsync();
 
             Assert.Equal(2, windows.Asked.Count);
-            string second = windows.Asked[1][2];
+            string second = CopyFileFor(folder, windows.Asked[1]);
             Assert.NotEqual(first, second);
             Assert.False(File.Exists(first));
             Assert.True(File.Exists(second));
@@ -401,7 +410,7 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         try
         {
             await Click(page, page.AskRightsButton);
-            string copyFile = windows.Asked[0][2];
+            string copyFile = CopyFileFor(folder, windows.Asked[0]);
             Assert.True(File.Exists(copyFile));
 
             Choose(page, "System");
@@ -412,7 +421,7 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
             Choose(page, "Security");
             await page.SettledAsync();
             await Click(page, page.AskRightsButton);
-            string again = windows.Asked[1][2];
+            string again = CopyFileFor(folder, windows.Asked[1]);
             Assert.True(File.Exists(again));
 
             page.Dispose();
