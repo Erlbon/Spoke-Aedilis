@@ -1,13 +1,11 @@
-using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 
 namespace Aedilis.Pages;
 
 /// <summary>The pages that are built.</summary>
-public enum AedilisPage { Services, Events, Tasks, Devices }
+public enum AedilisPage { Services, Events, Tasks, Devices, Registry }
 
-/// <summary>What the program was started with: <c>aedilis [services|events|tasks|devices] [--settings file]</c>. Without a page's name, or with one
+/// <summary>What the program was started with: <c>aedilis [services|events|tasks|devices|registry] [--settings file]</c>. Without a page's name, or with one
 /// that is not known, the Services page is shown; the settings file is Roda's, when Roda starts the program and knows where it keeps it.</summary>
 public sealed record StartOptions(AedilisPage Page, string? SettingsFile)
 {
@@ -32,9 +30,8 @@ public sealed record StartOptions(AedilisPage Page, string? SettingsFile)
         Enum.GetValues<AedilisPage>().Cast<AedilisPage?>().FirstOrDefault(p => string.Equals(name?.Trim(), p.ToString(), StringComparison.OrdinalIgnoreCase));
 }
 
-/// <summary>What the window holds: a strip with the pages that are built and the tools whose pages are not (they open Windows' own
-/// tool), and the page that is shown. A page is made the first time it is shown and kept, so what it holds stays when another page
-/// is shown and this one is shown again.</summary>
+/// <summary>What the window holds: a strip with the pages, and the page that is shown. A page is made the first time it is shown and
+/// kept, so what it holds stays when another page is shown and this one is shown again.</summary>
 public partial class ShellView : UserControl, IDisposable
 {
     private readonly Func<AedilisPage, IToolPage> _make;
@@ -50,20 +47,18 @@ public partial class ShellView : UserControl, IDisposable
             AedilisPage.Services => new ServicesPage(dark),
             AedilisPage.Events => new EventsPage(dark),
             AedilisPage.Tasks => new TasksPage(dark),
-            _ => new DevicesPage(dark),
+            AedilisPage.Devices => new DevicesPage(dark),
+            _ => new RegistryPage(dark),
         });
         Look.Palette.Apply(Resources, dark);
         InitializeComponent();
-        Tool(RegistryButton, Phrase.Registry, WindowsTools.RegistryEditor);
         _tabs = new()
         {
             [AedilisPage.Services] = ServicesTab, [AedilisPage.Events] = EventsTab, [AedilisPage.Tasks] = TasksTab, [AedilisPage.Devices] = DevicesTab,
+            [AedilisPage.Registry] = RegistryTab,
         };
         foreach (var (page, tab) in _tabs) tab.Click += async (_, _) => await ShowPageAsync(page);
     }
-
-    /// <summary>Opens one of Windows' own tools.</summary>
-    public Action<string> OpenTool { get; set; } = WindowsTools.Open;
 
     public AedilisPage Current { get; private set; }
 
@@ -84,14 +79,5 @@ public partial class ShellView : UserControl, IDisposable
     public void Dispose()
     {
         foreach (var page in _pages.Values.OfType<IDisposable>()) page.Dispose();
-    }
-
-    // a button for a tool whose page is not built: its name says what it is, its help text says that it opens Windows' own tool
-    private void Tool(Button button, Phrase name, string file)
-    {
-        button.Content = Texts.Say(name) + " ↗";
-        AutomationProperties.SetName(button, Texts.Say(name));
-        AutomationProperties.SetHelpText(button, Texts.Say(Phrase.OpensWindowsTool));
-        button.Click += (_, _) => OpenTool(file);
     }
 }
