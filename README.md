@@ -15,8 +15,9 @@ comes to the same window. That side is a pull request in Roda's repository. The 
 been run in a Windows 11 virtual machine, as an administrator, through Windows' real question: start, restart,
 startup type, answering No, the Security log, a second start, Roda's settings. Not tried: a standard user who gives an
 administrator's name and password, a physical PC, Windows 10, a screen reader. The Tasks buttons (run, end, disable,
-enable, delete, show all) are tested here against tasks that cannot exist and with made-up answers from Windows; **no
-task has yet been changed in a virtual machine**.
+enable, delete, show all) are tested here against tasks that cannot exist and with made-up answers from Windows, and their
+scripts were run in the virtual machine through Windows' real question against tasks made there (the pages themselves
+were not driven in the machine).
 
 ## What it does
 
