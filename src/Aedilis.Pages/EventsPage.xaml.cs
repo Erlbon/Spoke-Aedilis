@@ -248,11 +248,22 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         {
             if (evtx)
             {
-                await Task.Run(() =>
+                // export into a fresh name first (Windows will not write over a file itself) and only replace the
+                // old one, if any, once that export has succeeded - never delete the old file before a new one exists
+                string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
                 {
-                    File.Delete(file);   // Windows will not write over a file; the Save box already asked
-                    EventExport.SaveEvtx(SourceOf(log), filter, file);
-                }, cts.Token);
+                    await Task.Run(() =>
+                    {
+                        EventExport.SaveEvtx(SourceOf(log), filter, temp);
+                        File.Delete(file);   // the Save box already asked to replace it
+                        File.Move(temp, file);
+                    }, cts.Token);
+                }
+                finally
+                {
+                    if (File.Exists(temp)) File.Delete(temp);
+                }
                 _message = Texts.Say(filter.Text.Length > 0 ? Phrase.SavedToEvtx : Phrase.SavedTo, Path.GetFileName(file));
             }
             else
