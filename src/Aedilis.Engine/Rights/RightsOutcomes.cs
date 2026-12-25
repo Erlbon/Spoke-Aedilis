@@ -28,6 +28,8 @@ public enum RightsOutcome
     NotFound,
     /// <summary>Task Scheduler will not start a task that is switched off (0x80041326).</summary>
     TaskDisabled,
+    /// <summary>A task of that name is there already (Windows error 183): making a task never writes over one.</summary>
+    AlreadyExists,
     /// <summary>PowerShell stopped without a Windows error number (exit code 1): nothing more is known.</summary>
     NoReason,
     /// <summary>Anything else: the page tells Windows' own message for the number.</summary>
@@ -44,6 +46,7 @@ public static class RightsOutcomes
         1 => RightsOutcome.NoReason,
         2 => RightsOutcome.NotFound,
         5 => RightsOutcome.AccessDenied,
+        183 => RightsOutcome.AlreadyExists,
         unchecked((int)0x80041326) => RightsOutcome.TaskDisabled,
         1051 => RightsOutcome.OthersNeedIt,
         1053 => RightsOutcome.NoAnswer,

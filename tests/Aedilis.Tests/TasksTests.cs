@@ -1,7 +1,11 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Aedilis.Engine;
+using Aedilis.Engine.Rights;
 using Aedilis.Engine.Tasks;
 using Aedilis.Pages;
 
@@ -440,6 +444,226 @@ public class TasksTests
             Directory.Delete(folder, true);
         }
     }
+
+    // ---- make, edit and import ----
+
+    private static readonly TaskUser Me = new(@"PC\me", "S-1-5-21-1-2-3-1001");
+
+    private static TaskForm FormOf(FormTrigger when = FormTrigger.Daily, bool system = false, params DayOfWeek[] days) =>
+        new(@"\Tools", "Nightly", @"C:\Tools\run.exe", "/quiet", @"C:\Tools", system, when, new TimeOnly(4, 30), days);
+
+    private static TaskEntry EntryOf(string xml)
+    {
+        var document = XDocument.Parse(xml);
+        return Made("Nightly", @"\Tools") with { Triggers = TaskDefinition.Triggers(document), Actions = TaskDefinition.Actions(document, id => id), Xml = xml };
+    }
+
+    private static string Inflated(string script)
+    {
+        var packed = Convert.FromBase64String(Regex.Match(script, @"\(& \$z '([A-Za-z0-9+/=]*)'\)").Groups[1].Value);
+        using var inflate = new DeflateStream(new MemoryStream(packed), CompressionMode.Decompress);
+        using var reader = new StreamReader(inflate, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    [Fact]
+    public void A_task_the_form_made_reads_back_into_the_form()
+    {
+        foreach (var form in new[]
+                 {
+                     FormOf(), FormOf(FormTrigger.Weekly, false, DayOfWeek.Monday, DayOfWeek.Friday), FormOf(FormTrigger.Logon),
+                     FormOf(FormTrigger.Boot, true), FormOf(FormTrigger.None),
+                 })
+        {
+            var (fit, read) = TaskXml.Read(EntryOf(TaskXml.Make(form, Me, new DateTime(2026, 12, 25))), Me);
+
+            Assert.Equal(TaskFit.Fits, fit);
+            var timed = form.When is FormTrigger.Daily or FormTrigger.Weekly;   // the time means nothing for the others
+            Assert.Equal(form.Days, read!.Days);
+            Assert.Equal(form with { Days = [], At = timed ? form.At : default }, read with { Days = [] });
+        }
+    }
+
+    [Fact]
+    public void Editing_changes_the_program_and_the_trigger_and_nothing_else()
+    {
+        var document = XDocument.Parse(TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25)));
+        XNamespace ns = document.Root!.Name.Namespace;
+        document.Root.AddFirst(new XElement(ns + "RegistrationInfo", new XElement(ns + "Description", "keep me")));
+
+        string edited = TaskXml.Edit(document.ToString(), FormOf(FormTrigger.Weekly, false, DayOfWeek.Sunday) with { Program = "other.exe", Arguments = "" }, new DateTime(2027, 1, 1));
+
+        Assert.Contains("keep me", edited);
+        Assert.Contains("DisallowStartIfOnBatteries", edited);
+        Assert.Contains("<Command>other.exe</Command>", edited);
+        Assert.DoesNotContain("/quiet", edited);
+        Assert.Contains("<Sunday />", edited);
+        Assert.DoesNotContain("ScheduleByDay", edited);
+        Assert.Contains("2026-12-25T04:30:00", edited);   // the day the task started stays
+    }
+
+    [Fact]
+    public void A_task_with_more_than_the_form_holds_is_refused_not_cut()
+    {
+        string good = TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25));
+        TaskFit Fit(string xml, string path = @"\Tools\Nightly") => TaskXml.Read(EntryOf(xml) with { Path = path }, Me).Fit;
+
+        Assert.Equal(TaskFit.Fits, Fit(good));
+        Assert.Equal(TaskFit.MicrosoftFolder, Fit(good, @"\Microsoft\Windows\Nightly"));
+        Assert.Equal(TaskFit.Trigger, Fit(good.Replace("</CalendarTrigger>", "<Repetition><Interval>PT1H</Interval></Repetition></CalendarTrigger>")));
+        Assert.Equal(TaskFit.Trigger, Fit(good.Replace("</CalendarTrigger>", "<RandomDelay>PT1H</RandomDelay></CalendarTrigger>")));   // not in the page's own reading
+        Assert.Equal(TaskFit.Trigger, Fit(good.Replace("</CalendarTrigger>", "</CalendarTrigger><BootTrigger />")));
+        Assert.Equal(TaskFit.NotOneProgram, Fit(good.Replace("</Exec>", "</Exec><Exec><Command>b.exe</Command></Exec>")));
+        Assert.Equal(TaskFit.Account, Fit(good.Replace(@"PC\me", @"PC\other")));
+        Assert.Equal(TaskFit.Account, Fit(good.Replace("InteractiveToken", "Password")));
+    }
+
+    [Fact]
+    public void The_register_script_carries_the_whole_task_in_one_question_and_a_bigger_one_is_refused()
+    {
+        string xml = TaskXml.Make(FormOf(FormTrigger.Weekly, false, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Friday), Me, new DateTime(2026, 12, 25));
+        string script = RightsScripts.RegisterTask(@"\Tools\Nightly", xml, true, Me.Name, 3);
+        Assert.True(RightsScripts.CommandLine(script).Length <= RightsScripts.MaxCommandLine, script.Length.ToString());
+        Assert.Equal(xml, Inflated(script));
+
+        // Windows' own PowerShell, with no rights and nothing changed, turns the data back into the same text
+        string packed = Regex.Match(script, @"\(& \$z '([A-Za-z0-9+/=]*)'\)").Groups[1].Value;
+        string probe = RightsScripts.Inflater + "$x=(& $z '" + packed + "');if($x -ceq [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+                       Convert.ToBase64String(Encoding.UTF8.GetBytes(xml)) + "'))){exit 0}else{exit 3}";
+        var info = new ProcessStartInfo(Elevation.PowerShell) { CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
+        foreach (string argument in new[] { "-NoProfile", "-NonInteractive", "-Command", probe }) info.ArgumentList.Add(argument);
+        using var process = Process.Start(info)!;
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+
+        var huge = FormOf() with { Arguments = Convert.ToBase64String(RandomNumberGenerator.GetBytes(1500)) };
+        Assert.Throws<RightsTooBigException>(() =>
+            RightsScripts.CommandLine(RightsScripts.RegisterTask(@"\Tools\Nightly", TaskXml.Make(huge, Me, new DateTime(2026, 12, 25)), true, Me.Name, 3)));
+    }
+
+    [Fact]
+    public Task A_new_task_is_made_from_the_form_after_the_page_says_what_it_runs() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        c.Page.User = Me;
+        await c.Page.LoadAsync();
+        var form = c.Page.Form;
+
+        PageActions.Click(c.Page.NewButton);
+        Assert.True(form.IsOpen);
+        Assert.False(c.Page.Details.IsVisible);
+        form.NameBox.Text = "Nightly";
+        form.FolderBox.Text = @"\Tools";
+        form.ProgramBox.Text = @"C:\Tools\run.exe";
+        form.ArgumentsBox.Text = "/quiet";
+        form.WhenBox.SelectedIndex = 1;   // every week
+        form.TimeBox.Text = "04:30";
+
+        PageActions.Click(form.SaveButton);   // no day picked
+        Assert.Equal("Pick at least one day.", c.Page.Status.Text);
+        Assert.False(c.Page.AskStrip.IsOpen);
+
+        form.Day(DayOfWeek.Monday).IsChecked = true;
+        PageActions.Click(form.SaveButton);
+        Assert.Empty(c.Scripts);
+        Assert.Contains(@"C:\Tools\run.exe /quiet", c.Page.AskStrip.Text);
+        Assert.Contains("as you", c.Page.AskStrip.Text);
+
+        c.Answer = 183;   // a task of that name is there: nothing is written over, and what was typed stays
+        PageActions.Click(c.Page.AskStrip.ShownButtons[0]);
+        await c.Page.Changed;
+        Assert.True(form.IsOpen);
+        Assert.Contains("already", c.Page.Status.Text);
+
+        c.Answer = 0;
+        PageActions.Click(form.SaveButton);
+        PageActions.Click(c.Page.AskStrip.ShownButtons[0]);
+        await c.Page.Changed;
+
+        Assert.False(form.IsOpen);
+        Assert.Equal(@"Made \Tools\Nightly.", c.Page.Status.Text);
+        Assert.Equal([@"\Tools\Nightly", @"PC\me"], Changes.DataOf(c.Scripts[1]));
+        Assert.Contains(",2,", c.Scripts[1]);   // make: never write over a task
+        string xml = Inflated(c.Scripts[1]);
+        Assert.Contains(@"<Command>C:\Tools\run.exe</Command>", xml);
+        Assert.Contains("<Monday />", xml);
+        Assert.Equal(2, c.Reads);
+    });
+
+    [Fact]
+    public Task A_task_is_edited_when_it_fits_the_form_and_otherwise_the_page_says_why() => UiThread.Run(async () =>
+    {
+        var document = XDocument.Parse(TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25)));
+        XNamespace ns = document.Root!.Name.Namespace;
+        document.Root.AddFirst(new XElement(ns + "RegistrationInfo", new XElement(ns + "Description", "keep me")));
+        string fits = document.ToString();
+        string repeats = fits.Replace("</CalendarTrigger>", "<Repetition><Interval>PT1H</Interval></Repetition></CalendarTrigger>");
+        using var c = new Changes(() => [EntryOf(fits), EntryOf(repeats) with { Path = @"\Tools\Hourly" }, Made("Office", @"\Microsoft\Office")]);
+        c.Page.User = Me;
+        string? opened = null;
+        c.Page.OpenTool = tool => opened = tool;
+
+        await c.Pick("Hourly");
+        PageActions.Click(c.Page.EditButton);
+        Assert.False(c.Page.Form.IsOpen);
+        Assert.Contains("does not hold", c.Page.AskStrip.Text);
+        PageActions.Click(c.Page.AskStrip.ShownButtons[0]);   // Windows' own tool
+        Assert.NotNull(opened);
+
+        await c.Pick("Office");
+        PageActions.Click(c.Page.EditButton);
+        Assert.Contains("Microsoft's own", c.Page.AskStrip.Text);
+
+        await c.Pick("Nightly");
+        PageActions.Click(c.Page.EditButton);
+        var form = c.Page.Form;
+        Assert.True(form.IsOpen);
+        Assert.False(form.NameBox.IsEnabled);
+        Assert.Equal(@"C:\Tools\run.exe", form.ProgramBox.Text);
+        form.ProgramBox.Text = @"C:\Tools\other.exe";
+        PageActions.Click(form.SaveButton);
+        PageActions.Click(c.Page.AskStrip.ShownButtons[0]);
+        await c.Page.Changed;
+
+        Assert.False(form.IsOpen);
+        Assert.Equal([@"\Tools\Nightly", @"PC\me"], Changes.DataOf(Assert.Single(c.Scripts)));
+        Assert.Contains(",4,", c.Scripts[0]);   // edit: replaces the task that is there
+        string xml = Inflated(c.Scripts[0]);
+        Assert.Contains("other.exe", xml);
+        Assert.Contains("keep me", xml);
+    });
+
+    [Fact]
+    public Task A_task_file_is_shown_before_it_is_imported_and_one_that_is_not_a_task_is_said_so() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        c.Page.User = Me;
+        await c.Page.LoadAsync();
+        string file = Path.Combine(c.Folder, "Cleanup.xml");
+        c.Page.AskImportFile = () => file;
+
+        File.WriteAllText(file, TaskXml.Make(FormOf(FormTrigger.Boot, true), Me, new DateTime(2026, 12, 25)), Encoding.Unicode);
+        PageActions.Click(c.Page.ImportButton);
+        Assert.Empty(c.Scripts);
+        Assert.Contains(@"C:\Tools\run.exe /quiet", c.Page.AskStrip.Text);
+        Assert.Contains("the system (SYSTEM)", c.Page.AskStrip.Text);
+        PageActions.Click(c.Page.AskStrip.ShownButtons[0]);
+        await c.Page.Changed;
+        Assert.Equal([@"\Cleanup", "SYSTEM"], Changes.DataOf(Assert.Single(c.Scripts)));
+        Assert.Contains(",5,", c.Scripts[0]);
+
+        File.WriteAllText(file, "<!DOCTYPE x [<!ENTITY a 'b'>]><Task xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'>&a;</Task>");
+        PageActions.Click(c.Page.ImportButton);
+        Assert.Contains("not a task file", c.Page.Status.Text);
+        File.WriteAllText(file, "<html />");
+        PageActions.Click(c.Page.ImportButton);
+        Assert.Contains("not a task file", c.Page.Status.Text);
+
+        File.WriteAllText(file, TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25)).Replace(@"PC\me", @"PC\other"));
+        PageActions.Click(c.Page.ImportButton);
+        Assert.Contains("another account", c.Page.AskStrip.Text);
+        Assert.Single(c.Scripts);
+    });
 
     private static async Task Until(Func<bool> done)
     {
