@@ -326,6 +326,39 @@ public class RightsTests
     }
 
     [Fact]
+    public void The_copy_of_all_tasks_refuses_a_staging_folder_that_is_already_there()
+    {
+        // a same-user program that learned or guessed the staging id and planted the write-time folder first must never have its
+        // rights trusted: that is the one folder the write itself happens in, before the handoff folder the user may use exists
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Ghost + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId + "-w"));
+            string script = Redirected(RightsScripts.ListAllTasks(stagingId, UserSid), own.FullName);
+            Assert.NotEqual(0, RunPlain(script));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "tasks.xml")));
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_copy_of_all_tasks_never_grants_the_asking_user_any_right_on_the_write_time_folder()
+    {
+        // the whole point of the write-time folder: the security descriptor it is made with (built from $h alone) names only
+        // administrators and the system; the clause that adds the asking user's own SID is appended only afterwards, to make
+        // the SECOND (handoff) folder's security descriptor, once the write has already finished
+        string script = RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), UserSid);
+        int rawMade = script.IndexOf("CreateDirectory($m,$n)", StringComparison.Ordinal);
+        int perUserAce = script.IndexOf("+'(A;OICI;FA;;;'", StringComparison.Ordinal);
+        Assert.True(rawMade > 0 && perUserAce > rawMade);
+    }
+
+    [Fact]
     public void The_copy_of_a_log_is_left_in_a_folder_the_script_never_writes_outside_of_and_does_not_delete()
     {
         // the script must never write to a path the asking process gave it (the chosen-name redirect, found 25 Dec 2026): it only
@@ -349,6 +382,38 @@ public class RightsTests
         {
             work.Delete(true);
         }
+    }
+
+    [Fact]
+    public void The_copy_of_a_log_refuses_a_staging_folder_that_is_already_there()
+    {
+        // same reasoning as ListAllTasks: CreateDirectory(path, security) does nothing to a folder that already exists, so the script
+        // must refuse rather than trust rights it did not just set itself - this is the write-time folder, the one that matters
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId + "-w"));
+            string script = RightsScripts.CopyLog("Application", Query, stagingId, UserSid);
+            Assert.NotEqual(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "log.evtx")));
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_copy_of_a_log_never_grants_the_asking_user_any_right_on_the_write_time_folder()
+    {
+        // the export happens in a folder administrators and the system alone may see; the clause that adds the asking user's own
+        // SID is appended only afterwards, to make the SECOND (handoff) folder's security descriptor, once the export has finished
+        string script = RightsScripts.CopyLog("Application", Query, Guid.NewGuid().ToString("N"), UserSid);
+        int rawMade = script.IndexOf("CreateDirectory($m,$n)", StringComparison.Ordinal);
+        int perUserAce = script.IndexOf("+'(A;OICI;FA;;;'", StringComparison.Ordinal);
+        Assert.True(rawMade > 0 && perUserAce > rawMade);
     }
 
     [Fact]
@@ -531,7 +596,8 @@ public class RightsTests
     private static string Redirected(string script, string folder)
     {
         Assert.Contains(OwnFolderIn, script);
-        Assert.Contains("'D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;'", script);   // nothing inherited, nobody else but the asking user listed
+        Assert.Contains("$h='D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)'", script);   // the write-time folder: nothing inherited, nobody but admin/system
+        Assert.Contains("+'(A;OICI;FA;;;'", script);   // the handoff folder adds only the asking user, after $h, once the write is done
         return script.Replace(OwnFolderIn, "'" + folder.Replace("'", "''") + "'")
             .Replace(";;;BA)", ";;;" + WindowsIdentity.GetCurrent().User!.Value + ")");
     }
