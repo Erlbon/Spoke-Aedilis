@@ -20,8 +20,11 @@ public sealed record DeviceEntry(
     /// <summary>The number Windows gives a device that somebody switched off.</summary>
     public const int DisabledProblem = 22;
 
-    // setup classes (the names are the same in every language of Windows): keyboards, mice, disks and their controllers, display adapters, network adapters
-    private static readonly string[] LockOutClasses = ["Keyboard", "Mouse", "DiskDrive", "SCSIAdapter", "HDC", "NvmeDisk", "Display", "Net"];
+    // setup classes (the names are the same in every language of Windows): keyboards, mice, disks and their controllers, display adapters,
+    // network adapters, USB (a USB keyboard or mouse can show as its own hub or host controller), human interface devices, Bluetooth
+    // (a Bluetooth keyboard or mouse needs its radio), and System (chipset and bus devices a PC needs to keep working at all)
+    private static readonly string[] LockOutClasses =
+        ["Keyboard", "Mouse", "DiskDrive", "SCSIAdapter", "HDC", "NvmeDisk", "Display", "Net", "USB", "HIDClass", "Bluetooth", "System"];
 
     public bool Disabled => Problem == DisabledProblem;
 

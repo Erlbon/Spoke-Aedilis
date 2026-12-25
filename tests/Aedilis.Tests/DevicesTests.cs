@@ -159,7 +159,10 @@ public class DevicesTests
     [InlineData("Net", true, 28, false)]   // an adapter that does not work now locks nobody out
     [InlineData("Net", false, 0, false)]
     [InlineData("Keyboard", false, 0, false)]
-    [InlineData("USB", true, 0, false)]
+    [InlineData("USB", true, 0, true)]
+    [InlineData("HIDClass", true, 0, true)]
+    [InlineData("Bluetooth", true, 0, true)]
+    [InlineData("System", true, 0, true)]
     [InlineData("Camera", true, 0, false)]
     public void Only_a_device_that_is_in_use_and_that_a_user_needs_to_use_or_reach_the_PC_can_lock_you_out(string cls, bool present, int problem, bool expected) =>
         Assert.Equal(expected, Made("x", cls, present, problem).CanLockYouOut);
@@ -237,7 +240,8 @@ public class DevicesTests
         var m = new Machine();
         await m.Pick("USB Root Hub");
 
-        PageActions.Click(m.Page.DisableButton);
+        PageActions.Click(m.Page.DisableButton);   // USB can lock you out: a question first
+        PageActions.Click(m.Page.Strip.ShownButtons[0]);
         await m.Page.Changed;
         Assert.Equal([@"ROOT\USB\USB Root Hub"], Machine.DataOf(Assert.Single(m.Scripts)));
         Assert.Contains("'/disable-device'", m.Scripts[0]);
@@ -256,7 +260,8 @@ public class DevicesTests
     {
         var m = new Machine { Effect = false };
         await m.Pick("USB Root Hub");
-        PageActions.Click(m.Page.DisableButton);
+        PageActions.Click(m.Page.DisableButton);   // USB can lock you out: a question first
+        PageActions.Click(m.Page.Strip.ShownButtons[0]);
         await m.Page.Changed;
         Assert.StartsWith("Windows accepted the change, but USB Root Hub still shows as it did.", m.Page.Status.Text);
     });
@@ -270,7 +275,7 @@ public class DevicesTests
         PageActions.Click(m.Page.DisableButton);
         Assert.Empty(m.Scripts);
         Assert.Contains("Disable Keyboard?", m.Page.Strip.Text);
-        Assert.Contains("keyboard, mouse, disk, display or network", m.Page.Strip.Text);
+        Assert.Contains("keyboard, mouse, disk, display, network, USB, Bluetooth or system", m.Page.Strip.Text);
         PageActions.Click(m.Page.Strip.ShownButtons[1]);   // Cancel
         Assert.Empty(m.Scripts);
 
@@ -308,10 +313,10 @@ public class DevicesTests
         await m.Page.Changed;
         Assert.Equal([@"ROOT\Camera\Camera 2", "oem12.inf"], Machine.DataOf(m.Scripts[1]));
 
-        await m.Pick("Hub 2");   // a driver of Windows' own: nothing to tick
+        await m.Pick("Hub 2");   // a driver of Windows' own: nothing to tick; a USB hub can still lock you out
         PageActions.Click(m.Page.UninstallButton);
         Assert.Equal(Visibility.Collapsed, m.Page.Strip.TickBox.Visibility);
-        Assert.DoesNotContain("keyboard, mouse", m.Page.Strip.Text);
+        Assert.Contains("keyboard, mouse, disk, display, network, USB, Bluetooth or system", m.Page.Strip.Text);
     });
 
     [Theory]
@@ -378,7 +383,7 @@ public class DevicesTests
     public Task A_question_that_is_left_open_is_closed_when_another_change_starts() => UiThread.Run(async () =>
     {
         var m = new Machine();
-        await m.Pick("USB Root Hub");
+        await m.Pick("Intel Wi-Fi 6 AX201");   // does not work now: disabling it needs no question of its own
         PageActions.Click(m.Page.UninstallButton);
         Assert.True(m.Page.Strip.IsOpen);
         PageActions.Click(m.Page.DisableButton);
