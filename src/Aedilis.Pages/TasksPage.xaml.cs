@@ -1,21 +1,27 @@
+using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Aedilis.Engine;
+using Aedilis.Engine.Rights;
 using Aedilis.Engine.Tasks;
 
 namespace Aedilis.Pages;
 
 /// <summary>The Tasks page: the scheduled tasks with when they run, what they do and how the last run went; searched, filtered,
-/// sorted, copied and saved. It only reads.</summary>
+/// sorted, copied and saved; and the changes to a task that exists: run now, end, disable, enable and delete. Each change is one script
+/// that Windows' own PowerShell runs after Windows' own question (<see cref="RightsScripts"/>); the page never runs anything with
+/// rights itself. "Show all tasks" has Windows' PowerShell copy the tasks that only an administrator may see.</summary>
 public partial class TasksPage : UserControl, IToolPage
 {
     private readonly Func<IReadOnlyList<TaskEntry>> _read;
     private readonly ColumnSort _sort;
     private IReadOnlyList<TaskEntry> _all = [];
     private TaskGroup _group;
-    private bool _loading;
+    private bool _loading, _busy, _showingAll;
 
     /// <param name="dark">Roda's Dark look; Metal Light when false.</param>
     /// <param name="read">Where the tasks come from: Task Scheduler unless a test or a picture gives made-up ones.</param>
@@ -36,7 +42,15 @@ public partial class TasksPage : UserControl, IToolPage
         List.SelectionChanged += (_, _) => ShowDetails();
         OpenToolButton.Click += (_, _) => OpenTool(WindowsTools.TaskScheduler);
         ExportButton.Click += async (_, _) => await ExportWithDialogAsync();
-        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading));
+        RunNowButton.Click += (_, _) => AskRun();
+        EndButton.Click += (_, _) => AskEnd();
+        DisableButton.Click += (_, _) => AskDisable();
+        EnableButton.Click += (_, _) => AskEnable();
+        DeleteButton.Click += (_, _) => AskDelete();
+        ShowAllButton.Click += async (_, _) => await (_showingAll ? ShowMineAsync() : ShowAllAsync());
+        Strip.Closed = () => List.Focus();
+        Strip.Started = work => Changed = work;
+        CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading && !_busy));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => PageParts.Copy(DetailsText(Picked!), Status), (_, e) => e.CanExecute = Picked != null));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.SaveAs, async (_, _) => await SaveListWithDialogAsync(), (_, e) => e.CanExecute = List.Items.Count > 0));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusSearch()));
@@ -46,16 +60,43 @@ public partial class TasksPage : UserControl, IToolPage
     /// <summary>Opens one of Windows' own tools.</summary>
     public Action<string> OpenTool { get; set; } = WindowsTools.Open;
 
+    /// <summary>Runs a script with administrator rights and gives its exit code: Windows' own question and PowerShell, unless a test
+    /// gives made-up answers.</summary>
+    public Func<string, Task<int>> Elevate { get; set; } = Elevation.RunAsync;
+
+    /// <summary>The folder for the copy of all tasks that Windows' PowerShell writes: one of this Spoke's own in the temp folder.</summary>
+    public string CopyFolder { get; set; } = EventsPage.DefaultCopyFolder;
+
+    /// <summary>Reads the tasks out of that copy.</summary>
+    public Func<string, IReadOnlyList<TaskEntry>> ReadCopy { get; set; } = TaskReader.ReadCopy;
+
+    /// <summary>Where the folder for the copies of deleted tasks is kept.</summary>
+    public SpokeSettings Settings { get; set; } = SpokeSettings.Default;
+
+    /// <summary>Asks the user for a folder; none when the box is closed.</summary>
+    public Func<string?> AskFolder { get; set; } = () => PageParts.AskFolder(Phrase.ChooseFolderTitle);
+
+    /// <summary>Deletes the copies of all tasks that an earlier run left behind because it was ended by force.</summary>
+    public static void DeleteLeftoverCopies(string folder)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (string file in Directory.EnumerateFiles(folder, "*.xml")) TryDelete(file);
+    }
+
     public void FocusSearch()
     {
         SearchBox.Focus();
         SearchBox.SelectAll();
     }
 
-    /// <summary>Reads the tasks (on another thread, with the wait line) and shows them. A task that was picked stays picked.</summary>
-    public async Task LoadAsync()
+    /// <summary>Reads the tasks (on another thread, with the wait line) and shows them. A task that was picked stays picked. While
+    /// all tasks are shown this asks Windows for them again.</summary>
+    public Task LoadAsync() => _showingAll ? ShowAllAsync() : ReadAsync();
+
+    private async Task<bool> ReadAsync()
     {
         _loading = true;
+        UpdateActions();
         Status.Begin(Texts.Say(Phrase.ReadingTasks));
         try
         {
@@ -64,11 +105,89 @@ public partial class TasksPage : UserControl, IToolPage
         catch (Exception e)   // Task Scheduler can be off or refuse in more ways than are worth telling apart: say what it said, keep the old list
         {
             _loading = false;
+            UpdateActions();
             Status.End(Texts.Say(Phrase.CouldNotReadTasks, e.Message));
-            return;
+            return false;
         }
         _loading = false;
         Show();
+        UpdateActions();
+        return true;
+    }
+
+    /// <summary>Asks Windows once for rights, has its PowerShell copy every task into a file of this Spoke's own, and shows them all.</summary>
+    public async Task ShowAllAsync()
+    {
+        Directory.CreateDirectory(CopyFolder);
+        string file = Path.Combine(CopyFolder, Guid.NewGuid().ToString("N") + ".xml");
+        _busy = true;
+        UpdateActions();
+        Status.Begin(Texts.Say(Phrase.WaitingForWindows));
+        int code;
+        try
+        {
+            code = await Elevate(RightsScripts.ListAllTasks(file));
+        }
+        finally
+        {
+            _busy = false;
+        }
+        var outcome = RightsOutcomes.Of(code);
+        if (outcome != RightsOutcome.Done)
+        {
+            TryDelete(file);   // Windows' PowerShell may have got as far as a part of it
+            UpdateActions();
+            Status.End(outcome == RightsOutcome.Cancelled
+                ? Texts.Say(Phrase.AnsweredNo)
+                : Texts.Say(Phrase.CouldNotReadAllTasks, outcome == RightsOutcome.NoReason ? Texts.Say(Phrase.PowerShellNoReason) : Words(code)));
+            return;
+        }
+        _loading = true;
+        UpdateActions();
+        try
+        {
+            _all = await Task.Run(() => ReadCopy(file));
+        }
+        catch (Exception e)   // the copy is a file that a program of the user's may have changed: whatever is wrong with it, say what it said and keep the old list
+        {
+            _loading = false;
+            UpdateActions();
+            Status.End(Texts.Say(Phrase.CouldNotReadAllTasks, e.Message));
+            return;
+        }
+        finally
+        {
+            TryDelete(file);
+        }
+        _loading = false;
+        _showingAll = true;
+        ShowAllText.Text = Texts.Say(Phrase.ShowMyTasks);
+        ShowAllShield.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetName(ShowAllButton, ShowAllText.Text);
+        Show();
+        UpdateActions();
+    }
+
+    /// <summary>Goes back to the tasks that Windows lists for this user without rights.</summary>
+    public async Task ShowMineAsync()
+    {
+        _showingAll = false;
+        ShowAllText.Text = Texts.Say(Phrase.ShowAllTasks);
+        ShowAllShield.Visibility = Visibility.Visible;
+        AutomationProperties.SetName(ShowAllButton, ShowAllText.Text);
+        await ReadAsync();
+    }
+
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // left for DeleteLeftoverCopies at the next start
+        }
     }
 
     /// <summary>The tasks the list shows now, in order.</summary>
@@ -102,7 +221,7 @@ public partial class TasksPage : UserControl, IToolPage
         NoMatch.Visibility = rows.Count == 0 && _all.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_loading) return;
         Status.End(found.Count == _all.Count
-            ? Texts.Say(Phrase.TasksAll, _all.Count, _all.Count(t => t.State == TaskRunState.Running))
+            ? Texts.Say(_showingAll ? Phrase.TasksEverything : Phrase.TasksAll, _all.Count, _all.Count(t => t.State == TaskRunState.Running))
             : Texts.Say(Phrase.TasksSome, found.Count, _all.Count));
     }
 
@@ -126,8 +245,11 @@ public partial class TasksPage : UserControl, IToolPage
     private void ShowDetails()
     {
         bool picked = Picked != null;
+        Strip.Hide();
         PickHint.Visibility = picked ? Visibility.Collapsed : Visibility.Visible;
         Details.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        Actions.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        UpdateActions();
         if (Picked is not { } task) return;
         DetailTitle.Text = task.Name;
         DetailFolder.Text = task.Folder;
@@ -139,6 +261,161 @@ public partial class TasksPage : UserControl, IToolPage
         TriggersText.Text = TriggersOf(task);
         ActionsText.Text = ActionsOf(task);
     }
+
+    // ---- the changes: each asks Windows for rights once ----
+
+    /// <summary>The change that was asked for last, for the tests to wait for.</summary>
+    internal Task Changed { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Turns on the buttons that fit the picked task's state. All are off while something is read or changed.</summary>
+    private void UpdateActions()
+    {
+        var t = Picked;
+        bool idle = t != null && !_loading && !_busy;
+        RunNowButton.IsEnabled = idle && t!.State == TaskRunState.Ready;
+        EndButton.IsEnabled = idle && t!.State is TaskRunState.Running or TaskRunState.Queued;
+        DisableButton.IsEnabled = idle && t!.State != TaskRunState.Disabled;
+        EnableButton.IsEnabled = idle && t!.State == TaskRunState.Disabled;
+        DeleteButton.IsEnabled = idle;
+        ShowAllButton.IsEnabled = !_loading && !_busy;
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private static StripButton Cancel => new(Texts.Say(Phrase.Cancel), false, null);
+
+    private static string WhatItRuns(TaskEntry task) =>
+        task.Actions.Count == 0 ? Texts.Say(Phrase.None) : string.Join("; ", task.Actions.Select(TaskWords.Action));
+
+    private void AskRun()
+    {
+        if (Picked is not { } t) return;
+        Strip.Show(Texts.Say(Phrase.RunTaskQuestion, t.Name, WhatItRuns(t)),
+            new StripButton(Texts.Say(Phrase.RunNow), true,
+                () => ChangeAsync(t, () => RightsScripts.RunTask(t.Path), Texts.Say(Phrase.TaskRunNowDone, t.Name), x => x with { State = TaskRunState.Running })),
+            Cancel);
+    }
+
+    private void AskEnd()
+    {
+        if (Picked is not { } t) return;
+        Strip.Show(Texts.Say(Phrase.EndTaskQuestion, t.Name, WhatItRuns(t)),
+            new StripButton(Texts.Say(Phrase.EndTask), true,
+                () => ChangeAsync(t, () => RightsScripts.EndTask(t.Path), Texts.Say(Phrase.TaskEndedDone, t.Name), x => x with { State = TaskRunState.Ready })),
+            Cancel);
+    }
+
+    private void AskDisable()
+    {
+        if (Picked is not { } t) return;
+        Task Disable() => ChangeAsync(t, () => RightsScripts.SetTaskEnabled(t.Path, false), Texts.Say(Phrase.TaskDisabledDone, t.Name), x => x with { State = TaskRunState.Disabled });
+        if (TaskFilter.IsMicrosoftOwn(t))
+            Strip.Show(Texts.Say(Phrase.DisableMicrosoftQuestion, t.Name), new StripButton(Texts.Say(Phrase.DisableTask), true, Disable), Cancel);
+        else
+            Changed = Disable();
+    }
+
+    private void AskEnable()
+    {
+        if (Picked is { } t)
+            Changed = ChangeAsync(t, () => RightsScripts.SetTaskEnabled(t.Path, true), Texts.Say(Phrase.TaskEnabledDone, t.Name), x => x with { State = TaskRunState.Ready });
+    }
+
+    /// <summary>Delete saves the task as XML first, in the folder the user chose once, and deletes it only when that worked.</summary>
+    private void AskDelete()
+    {
+        if (Picked is not { } t) return;
+        string? folder = Settings.TaskBackupFolder;
+        Task Choose()
+        {
+            if (AskFolder() is { } chosen) Settings.TaskBackupFolder = chosen;
+            AskDelete();   // asks again, now with the folder, or still without one if the box was closed
+            return Task.CompletedTask;
+        }
+        if (folder == null || !Directory.Exists(folder))
+            Strip.Show(Texts.Say(Phrase.DeleteNeedsFolder, t.Name, WhatItRuns(t)), new StripButton(Texts.Say(Phrase.ChooseFolder), false, Choose), Cancel);
+        else
+            Strip.Show(Texts.Say(Phrase.DeleteTaskQuestion, t.Name, WhatItRuns(t), folder),
+                new StripButton(Texts.Say(Phrase.SaveCopyAndDelete), true, () => DeleteAsync(t, folder)),
+                new StripButton(Texts.Say(Phrase.AnotherFolder), false, Choose), Cancel);
+    }
+
+    private async Task DeleteAsync(TaskEntry task, string folder)
+    {
+        string name = string.Concat(task.Path.Trim('\\').Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c));
+        string file = Path.Combine(folder, $"{name}-{DateTime.Now:yyyyMMdd-HHmmss-fff}.xml");
+        try
+        {
+            await File.WriteAllTextAsync(file, task.Xml, Encoding.Unicode);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            TryDelete(file);
+            Strip.Show(Texts.Say(Phrase.CouldNotSaveCopy, task.Name, e.Message), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
+        // only a No is certain to have left the task alone; after any other failure the copy may be all that is left of it
+        if (await ChangeAsync(task, () => RightsScripts.DeleteTask(task.Path), Texts.Say(Phrase.TaskDeletedDone, task.Name, file), x => null) == RightsOutcome.Cancelled)
+            TryDelete(file);
+    }
+
+    /// <summary>Runs one change: Windows' question, then the script. Then it reads the tasks again and says how it went.</summary>
+    /// <param name="after">What the task looks like after the change; none when it is gone. Used when all tasks are shown, because
+    /// reading them again would ask Windows again.</param>
+    /// <returns>How it went.</returns>
+    private async Task<RightsOutcome> ChangeAsync(TaskEntry task, Func<string> script, string done, Func<TaskEntry, TaskEntry?> after)
+    {
+        _busy = true;
+        UpdateActions();
+        Status.Begin(Texts.Say(Phrase.WaitingForWindows));
+        int code;
+        try
+        {
+            code = await Elevate(script());
+        }
+        finally
+        {
+            _busy = false;
+        }
+        var outcome = RightsOutcomes.Of(code);
+        if (outcome == RightsOutcome.Cancelled)
+        {
+            UpdateActions();
+            Status.End(Texts.Say(Phrase.AnsweredNo));
+            return outcome;
+        }
+        if (outcome != RightsOutcome.Done)
+        {
+            UpdateActions();
+            Status.End(Refusal(task, outcome, code));
+            return outcome;
+        }
+        bool read = true;
+        if (_showingAll)
+        {
+            _all = _all.Select(t => t.Path == task.Path ? after(t) : t).OfType<TaskEntry>().ToList();
+            Show();
+        }
+        else
+        {
+            read = await ReadAsync();   // the tasks as Windows has them now; the picked one stays picked
+        }
+        Status.End(done + (read ? "" : " " + Status.Text));
+        return outcome;
+    }
+
+    /// <summary>Windows' refusal in plain words.</summary>
+    private string Refusal(TaskEntry task, RightsOutcome outcome, int code) => outcome switch
+    {
+        RightsOutcome.AccessDenied => Texts.Say(Phrase.RefusedTaskAccess, task.Name) + " " + Texts.Say(Phrase.WindowsError, code),
+        RightsOutcome.NotFound => Texts.Say(Phrase.RefusedTaskGone, task.Name),
+        RightsOutcome.TaskDisabled => Texts.Say(Phrase.RefusedTaskDisabled, task.Name),
+        RightsOutcome.NoReason => Texts.Say(Phrase.RefusedTaskNoReason),
+        _ => Texts.Say(Phrase.RefusedOther, task.Name, Words(code)),
+    };
+
+    // Task Scheduler's own errors are whole HRESULTs (negative numbers); Windows has no words for them, so the number is shown
+    private static string Words(int code) =>
+        code < 0 ? Texts.Say(Phrase.TaskSchedulerError, code) : $"{RightsOutcomes.WindowsMessage(code)} {Texts.Say(Phrase.WindowsError, code)}";
 
     private static string Account(TaskEntry task) => task.HighestRights ? Texts.Say(Phrase.WithHighestRights, task.Account) : task.Account;
 

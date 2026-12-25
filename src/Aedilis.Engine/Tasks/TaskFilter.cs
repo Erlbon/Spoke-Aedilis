@@ -24,6 +24,9 @@ public static class TaskFilter
                     || t.Actions.Any(a => Holds(a.What, text) || Holds(a.Arguments, text)))
         .ToList();
 
+    /// <summary>In any folder of Microsoft's own: Windows, Office and the rest.</summary>
+    public static bool IsMicrosoftOwn(TaskEntry task) => task.Path.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsWindowsOwn(TaskEntry task) =>
         (task.Folder + @"\").StartsWith(WindowsFolder + @"\", StringComparison.OrdinalIgnoreCase);
 

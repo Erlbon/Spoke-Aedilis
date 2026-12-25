@@ -1,12 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Aedilis.Engine.Rights;
 using Aedilis.Engine.Services;
-using Aedilis.Pages.Look;
 
 namespace Aedilis.Pages;
 
@@ -44,6 +42,8 @@ public partial class ServicesPage : UserControl, IToolPage
         CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, async (_, _) => await LoadAsync(), (_, e) => e.CanExecute = !_loading && !_busy));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyPicked(), (_, e) => e.CanExecute = List.SelectedItem != null));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusSearch()));
+        Strip.Closed = () => List.Focus();
+        Strip.Started = work => Changed = work;
         Pick(StateGroup.All);
     }
 
@@ -120,7 +120,7 @@ public partial class ServicesPage : UserControl, IToolPage
 
     private void ShowDetails()
     {
-        HideStrip();
+        Strip.Hide();
         UpdateActions();
         if (List.SelectedItem is not ServiceRow row)
         {
@@ -201,8 +201,6 @@ public partial class ServicesPage : UserControl, IToolPage
 
     // ---- the changes: each asks Windows for rights once ----
 
-    private readonly record struct StripButton(string Label, bool NeedsRights, Func<Task>? Run, bool Enabled = true);
-
     /// <summary>Turns on the buttons that fit the picked service's state. All are off while something is read or changed.</summary>
     private void UpdateActions()
     {
@@ -233,7 +231,7 @@ public partial class ServicesPage : UserControl, IToolPage
         if (names.Count == 1)
             Changed = ChangeAsync(s, () => RightsScripts.Stop(names), done);
         else
-            ShowStrip(Texts.Say(Phrase.StopOthersQuestion, s.DisplayName, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
+            Strip.Show(Texts.Say(Phrase.StopOthersQuestion, s.DisplayName, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
                 new StripButton(Texts.Say(Phrase.StopAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Stop(names), done, chain: true)),
                 new StripButton(Texts.Say(Phrase.Cancel), false, null));
     }
@@ -246,7 +244,7 @@ public partial class ServicesPage : UserControl, IToolPage
         if (names.Count == 1)
             Changed = ChangeAsync(s, () => RightsScripts.Restart(names), done);
         else
-            ShowStrip(Texts.Say(Phrase.RestartOthersQuestion, s.DisplayName, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
+            Strip.Show(Texts.Say(Phrase.RestartOthersQuestion, s.DisplayName, NamesOf(names.Take(names.Count - 1), ", "), names.Count),
                 new StripButton(Texts.Say(Phrase.RestartAll, names.Count), true, () => ChangeAsync(s, () => RightsScripts.Restart(names), done, chain: true)),
                 new StripButton(Texts.Say(Phrase.Cancel), false, null));
     }
@@ -259,7 +257,7 @@ public partial class ServicesPage : UserControl, IToolPage
             .Select(k => new StripButton(StartText(k), true,
                 () => ChangeAsync(s, () => RightsScripts.SetStartup(s.Name, k), Texts.Say(Phrase.StartupSet, s.DisplayName, StartText(k))), k != s.Start))
             .Append(new StripButton(Texts.Say(Phrase.Cancel), false, null));
-        ShowStrip(Texts.Say(Phrase.StartupQuestion, s.DisplayName, StartText(s.Start)), buttons.ToArray());
+        Strip.Show(Texts.Say(Phrase.StartupQuestion, s.DisplayName, StartText(s.Start)), buttons.ToArray());
     }
 
     /// <summary>The running services that need this one, each before what it needs, then this one: what a stop has to stop.</summary>
@@ -277,12 +275,12 @@ public partial class ServicesPage : UserControl, IToolPage
         }
         catch (ArgumentException)   // a name that sc.exe's command line cannot carry
         {
-            ShowStrip(Texts.Say(Phrase.NameNotPassedOn, name), new StripButton(Texts.Say(Phrase.Close), false, null));
+            Strip.Show(Texts.Say(Phrase.NameNotPassedOn, name), new StripButton(Texts.Say(Phrase.Close), false, null));
             return;
         }
         catch (RightsTooBigException)
         {
-            ShowStrip(Texts.Say(Phrase.TooManyServices, name), new StripButton(Texts.Say(Phrase.Close), false, null));
+            Strip.Show(Texts.Say(Phrase.TooManyServices, name), new StripButton(Texts.Say(Phrase.Close), false, null));
             return;
         }
         _busy = true;
@@ -335,52 +333,11 @@ public partial class ServicesPage : UserControl, IToolPage
         if (chain) text += " " + Texts.Say(Phrase.ChainNote, name);
         var close = new StripButton(Texts.Say(Phrase.Close), false, null);
         if (outcome == RightsOutcome.Disabled && !chain)
-            ShowStrip(text, new StripButton(Texts.Say(Phrase.SetManualAndStart), true,
+            Strip.Show(text, new StripButton(Texts.Say(Phrase.SetManualAndStart), true,
                 () => ChangeAsync(s, () => RightsScripts.SetManualAndStart(s.Name), Texts.Say(Phrase.ServiceStarted, name))), close);
         else
-            ShowStrip(text, close);
+            Strip.Show(text, close);
     }
-
-    /// <summary>A question, a refusal or a result in words, with its buttons, above the change buttons.</summary>
-    private void ShowStrip(string text, params StripButton[] buttons)
-    {
-        ChangeText.Text = text;
-        AutomationProperties.SetName(ChangeText, text);
-        ChangeButtons.Children.Clear();
-        foreach (var b in buttons)
-        {
-            var content = new StackPanel { Orientation = Orientation.Horizontal };
-            content.Children.Add(new TextBlock { Text = b.Label });
-            if (b.NeedsRights) content.Children.Add(new Shield());
-            var button = new Button
-            {
-                Style = (Style)FindResource("RodaButton"), Content = content, Padding = new Thickness(12, 3, 12, 3),
-                Margin = new Thickness(0, 0, 8, 4), IsEnabled = b.Enabled,
-            };
-            AutomationProperties.SetName(button, b.Label);
-            button.Click += async (_, _) =>
-            {
-                HideStrip();
-                List.Focus();
-                if (b.Run == null) return;
-                Changed = b.Run();
-                await Changed;
-            };
-            ChangeButtons.Children.Add(button);
-        }
-        ChangeBox.Visibility = Visibility.Visible;
-        ChangeButtons.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled)?.Focus();
-        UIElementAutomationPeer.FromElement(ChangeText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-    }
-
-    private void HideStrip()
-    {
-        ChangeBox.Visibility = Visibility.Collapsed;
-        ChangeButtons.Children.Clear();
-    }
-
-    /// <summary>The buttons of the strip, for the tests.</summary>
-    internal IReadOnlyList<Button> StripButtons => ChangeButtons.Children.OfType<Button>().ToList();
 
     private static string StateText(ServiceState state) => Texts.Say(state switch
     {

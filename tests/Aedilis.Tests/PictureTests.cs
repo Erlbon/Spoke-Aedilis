@@ -1,4 +1,5 @@
 using System.Windows.Media.Imaging;
+using Aedilis.Engine;
 using Aedilis.Engine.Events;
 using Aedilis.Engine.Services;
 using Aedilis.Pages;
@@ -31,6 +32,7 @@ public class PictureTests
             Keep(folder, $"events-needs-rights-{look}", await EventsPicture(dark, "rights"));
             Keep(folder, $"events-copy-{look}", await EventsPicture(dark, "copy"));
             Keep(folder, $"tasks-{look}", await TasksPicture(dark));
+            Keep(folder, $"tasks-delete-{look}", await TasksPicture(dark, question: true));
             Keep(folder, $"devices-{look}", await DevicesPicture(dark));
             Keep(folder, $"registry-{look}", await RegistryPicture(dark, "values"));
             Keep(folder, $"registry-found-{look}", await RegistryPicture(dark, "found"));
@@ -119,11 +121,13 @@ public class PictureTests
         return picture;
     }
 
-    private static async Task<BitmapSource> TasksPicture(bool dark)
+    private static async Task<BitmapSource> TasksPicture(bool dark, bool question = false)
     {
-        var page = new TasksPage(dark, TasksTests.Several);
+        string settings = Path.Combine(Path.GetTempPath(), "aedilis-pictures-" + Guid.NewGuid().ToString("N") + ".json");
+        var page = new TasksPage(dark, TasksTests.Several) { Settings = new SpokeSettings(settings) };
         await page.LoadAsync();
         page.List.SelectedIndex = page.Shown.ToList().FindIndex(t => t.Name == "Backup");
+        if (question) PageActions.Click(page.DeleteButton);   // asks for the folder for the copies
         return await PageActions.Render(page, Width, Height);
     }
 

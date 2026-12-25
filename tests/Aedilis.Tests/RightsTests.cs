@@ -30,6 +30,12 @@ public class RightsTests
         (n => RightsScripts.Stop(["Other one", n, "Third"]), false),
         (n => RightsScripts.Restart(["Other one", n]), false),
         (n => RightsScripts.CopyLog(n, Query, Path.Combine(Path.GetTempPath(), "x y", n + ".evtx")), false),
+        (n => RightsScripts.RunTask(n), false),
+        (n => RightsScripts.EndTask(n), false),
+        (n => RightsScripts.SetTaskEnabled(n, true), false),
+        (n => RightsScripts.SetTaskEnabled(n, false), false),
+        (n => RightsScripts.DeleteTask(n), false),
+        (n => RightsScripts.ListAllTasks(n), false),
         (n => RightsScripts.SetStartup(n, StartKind.Automatic), true),
         (n => RightsScripts.SetStartup(n, StartKind.AutomaticDelayed), true),
         (n => RightsScripts.SetStartup(n, StartKind.Manual), true),
@@ -189,8 +195,54 @@ public class RightsTests
         }
     }
 
+    [Fact]
+    public void The_longest_task_path_and_a_long_file_path_still_fit_one_question()
+    {
+        string path = @"\" + new string('é', 238);   // a task's folder and name together: Windows allows 238 characters
+        string file = Path.Combine(Path.GetTempPath(), new string('é', 100), "Spoke-Aedilis", Guid.NewGuid().ToString("N") + ".xml");
+        foreach (string script in new[]
+                 {
+                     RightsScripts.RunTask(path), RightsScripts.EndTask(path), RightsScripts.SetTaskEnabled(path, false), RightsScripts.DeleteTask(path),
+                     RightsScripts.ListAllTasks(file),
+                 })
+            Assert.True(RightsScripts.CommandLine(script).Length <= RightsScripts.MaxCommandLine, script.Length.ToString());
+    }
+
+    [Fact]
+    public void A_task_that_does_not_exist_gives_the_number_Windows_gives_for_it()
+    {
+        string task = @"\" + Ghost + "task";
+        Assert.Equal(2, RunPlain(RightsScripts.RunTask(task)));
+        Assert.Equal(2, RunPlain(RightsScripts.EndTask(task)));
+        Assert.Equal(2, RunPlain(RightsScripts.SetTaskEnabled(task, false)));
+        Assert.Equal(2, RunPlain(RightsScripts.DeleteTask(task)));
+        Assert.Equal(2, RunPlain(RightsScripts.DeleteTask(@"\" + Ghost + @"folder\task")));
+    }
+
+    [Fact]
+    public void The_copy_of_all_tasks_holds_at_least_every_task_that_a_plain_user_may_read()
+    {
+        string file = Path.Combine(Path.GetTempPath(), Ghost + Guid.NewGuid().ToString("N") + ".xml");
+        try
+        {
+            Assert.Equal(0, RunPlain(RightsScripts.ListAllTasks(file)));
+            var copy = Aedilis.Engine.Tasks.TaskReader.ReadCopy(file);
+            var own = Aedilis.Engine.Tasks.TaskReader.Read();
+            Assert.NotEmpty(copy);
+            // XML's reader turns a line break into \n, so the two are compared as that
+            Assert.All(own, t => Assert.Contains(copy, c => c.Path == t.Path && c.Xml == t.Xml.Replace("\r\n", "\n") && c.State == t.State));
+            Assert.NotEqual(0, RunPlain(RightsScripts.ListAllTasks(file)));   // it will not write over the file
+        }
+        finally
+        {
+            if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
     [Theory]
     [InlineData(0, RightsOutcome.Done)]
+    [InlineData(2, RightsOutcome.NotFound)]
+    [InlineData(-2147216602, RightsOutcome.TaskDisabled)]   // 0x80041326
     [InlineData(1223, RightsOutcome.Cancelled)]
     [InlineData(5, RightsOutcome.AccessDenied)]
     [InlineData(1051, RightsOutcome.OthersNeedIt)]

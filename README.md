@@ -14,7 +14,10 @@ comes to the same window. That side is a pull request in Roda's repository. The 
 **Status, 25 Dec 2026: built, not released.** The pages, the scripts and their failure paths are tested. The program has
 been run in a Windows 11 virtual machine, as an administrator, through Windows' real question: start, restart,
 startup type, answering No, the Security log, a second start, Roda's settings. Not tried: a standard user who gives an
-administrator's name and password, a physical PC, Windows 10, a screen reader.
+administrator's name and password, a physical PC, Windows 10, a screen reader. The Tasks buttons (run, end, disable,
+enable, delete, show all) are tested here against tasks that cannot exist and with made-up answers from Windows, and their
+scripts were run in the virtual machine through Windows' real question against tasks made there (the pages themselves
+were not driven in the machine).
 
 ## What it does
 
@@ -32,8 +35,12 @@ administrator's name and password, a physical PC, Windows 10, a screen reader.
   asks again). A button opens Windows' own Event Viewer.
 - **Tasks.** The scheduled tasks with when each runs and what it does, in words, and how its last run went; searched,
   filtered by All, Running, Disabled or Failed last time, with or without Windows' own, sorted by any column; copy a
-  task, save the list as `.csv`, export a task as `.xml`. It changes nothing yet: a button opens Windows' own Task
-  Scheduler for that. Windows leaves out the tasks that only an administrator may see.
+  task, save the list as `.csv`, export a task as `.xml`. For the picked task, buttons with a shield: **Run now** and
+  **End** (each first asks and shows the program), **Disable** (asks one more sentence for a task in Microsoft's own
+  folder) and **Enable**, and **Delete**, which first saves the task as an `.xml` file in a folder you choose once, and
+  deletes only if that worked. Windows leaves out the tasks that only an administrator may see: **Show all tasks**
+  asks Windows once and lists every task from a copy (Refresh asks again). Not built yet: making and editing a task,
+  importing one. A button opens Windows' own Task Scheduler for those.
 - **Devices.** The devices Windows knows, by class, with their driver (version, date, provider), whether they work and,
   for one that does not, Windows' problem number in words; searched (name, class, maker, hardware id), filtered by All,
   With a problem or Disabled, with or without the devices that are not connected now (hidden by default, as in Device
@@ -62,9 +69,12 @@ module and starts `sc.exe` by its full path, because PowerShell looks through th
 folders for a command it has not loaded yet, and a user can write there. The scripts are in
 `src/Aedilis.Engine/Rights/RightsScripts.cs`, with tests that run them without rights against names that cannot exist.
 
-The only thing left on disk is the copy of the Security log that the Events page reads, in this program's own folder in
-the temporary folder. It is deleted when you leave the log, close the window or refresh. A copy that a crash, or closing
-the window while Windows is still making it, left behind is deleted the next time the program starts.
+What is left on disk: the copy of the Security log that the Events page reads, in this program's own folder in the
+temporary folder (deleted when you leave the log, close the window or refresh; a copy that a crash, or closing the window
+while Windows is still making it, left behind is deleted the next time the program starts); the same folder holds the
+copy of all tasks for as long as it takes to read it; the `.xml` copies of tasks you delete, in the folder you chose;
+and one small settings file in your profile (`Spoke-Aedilis\settings.json` under your application data) that
+remembers that folder.
 
 ## Build and test
 

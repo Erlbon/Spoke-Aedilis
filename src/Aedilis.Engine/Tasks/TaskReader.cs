@@ -21,6 +21,24 @@ public static class TaskReader
         return tasks;
     }
 
+    /// <summary>The tasks out of the file that <see cref="Rights.RightsScripts.ListAllTasks"/> writes: all of them, the ones that only an
+    /// administrator may see too.</summary>
+    public static IReadOnlyList<TaskEntry> ReadCopy(string file)
+    {
+        var tasks = new List<TaskEntry>();
+        foreach (var task in XDocument.Load(file).Root!.Elements("T"))
+        {
+            string[] v = task.Elements("v").Select(e => e.Value).ToArray();
+            var document = XDocument.Parse(v[9]);
+            tasks.Add(new TaskEntry(
+                v[0], (TaskRunState)int.Parse(v[1]), Date(v[2]), int.Parse(v[3]), Date(v[4]), v[5], v[6], v[7],
+                v[8] == HighestRights.ToString(), TaskDefinition.Triggers(document), TaskDefinition.Actions(document, ClassName), v[9]));
+        }
+        return tasks;
+    }
+
+    private static DateTime? Date(string text) => RealDate(DateTime.Parse(text, null, System.Globalization.DateTimeStyles.RoundtripKind));
+
     private static void ReadFolder(dynamic folder, List<TaskEntry> tasks)
     {
         foreach (dynamic task in folder.GetTasks(IncludeHidden))

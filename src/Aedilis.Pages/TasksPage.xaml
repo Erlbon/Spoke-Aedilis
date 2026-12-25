@@ -40,15 +40,18 @@
                         Command="ApplicationCommands.Copy" Padding="12,3" Margin="0,0,8,0" />
                 <Button x:Name="SaveButton" Style="{DynamicResource RodaButton}" Content="{pages:Say SaveList}" Command="ApplicationCommands.SaveAs"
                         Padding="12,3" Margin="0,0,8,0" />
+                <Button x:Name="ShowAllButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,0" AutomationProperties.Name="{pages:Say ShowAllTasks}">
+                    <StackPanel Orientation="Horizontal"><TextBlock x:Name="ShowAllText" Text="{pages:Say ShowAllTasks}" /><look:Shield x:Name="ShowAllShield" /></StackPanel>
+                </Button>
                 <Button x:Name="OpenToolButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenWindowsTasks}" Padding="12,3" />
             </StackPanel>
         </WrapPanel>
 
         <Grid Grid.Row="2">
             <Grid.RowDefinitions>
-                <RowDefinition Height="3*" MinHeight="120" />
+                <RowDefinition Height="5*" MinHeight="120" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="2*" MinHeight="110" />
+                <RowDefinition Height="4*" MinHeight="150" />
             </Grid.RowDefinitions>
 
             <look:CutBorder Style="{DynamicResource Pane}">
@@ -107,7 +110,34 @@
 
             <look:CutBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <TextBlock x:Name="PickHint" Text="{pages:Say PickTask}" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" />
+                    <!-- The changes: each button asks Windows for administrator rights, once (the shield). A question, a refusal in plain
+                         words or a result stands in the strip above the buttons. -->
+                    <StackPanel x:Name="Actions" Grid.Row="1" Margin="14,0,14,10" Visibility="Collapsed">
+                        <StackPanel Style="{DynamicResource DoubleRule}" Margin="0,0,0,8"><Border /><Border Margin="0,1,0,0" /></StackPanel>
+                        <pages:ChangeStrip x:Name="Strip" />
+                        <WrapPanel>
+                            <Button x:Name="RunNowButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say RunNow}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say RunNow}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="EndButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say EndTask}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say EndTask}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="DisableButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say DisableTask}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say DisableTask}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="EnableButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say EnableTask}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say EnableTask}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="DeleteButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,0,4" AutomationProperties.Name="{pages:Say DeleteTask}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say DeleteTask}" /><look:Shield /></StackPanel>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
                     <ScrollViewer x:Name="Details" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                         <Grid Margin="14,10,14,12">
                             <Grid.ColumnDefinitions>

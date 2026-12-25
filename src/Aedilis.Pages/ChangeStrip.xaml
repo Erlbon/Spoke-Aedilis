@@ -1,0 +1,11 @@
+<UserControl x:Class="Aedilis.Pages.ChangeStrip"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="clr-namespace:Aedilis.Pages">
+    <!-- A question, a refusal in plain words or a result, with its buttons. Shown above the buttons that make a change. -->
+    <StackPanel x:Name="Box" Visibility="Collapsed" Margin="0,0,0,8">
+        <TextBox x:Name="Message" Style="{DynamicResource ReadOnlyText}" AutomationProperties.LiveSetting="Polite"
+                 AutomationProperties.Name="{pages:Say ColMessage}" />
+        <WrapPanel x:Name="Buttons" Margin="0,8,0,0" />
+    </StackPanel>
+</UserControl>

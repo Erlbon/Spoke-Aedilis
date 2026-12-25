@@ -20,9 +20,14 @@ public static class RightsScripts
 
     // no command that PowerShell loads from a module (Add-Type was one): it looks through the PATH and the user's own module folders,
     // where a user can plant a program or a module of that name
+    private const string Strict = "$ErrorActionPreference='Stop';";
+    private const string Decoder = "$d={[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0]))};try{";
     private const string Head =
-        "$ErrorActionPreference='Stop';$null=[Reflection.Assembly]::Load('System.ServiceProcess, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a');" +
-        "$d={[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0]))};try{";
+        Strict + "$null=[Reflection.Assembly]::Load('System.ServiceProcess, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a');" + Decoder;
+
+    // Task Scheduler's own COM object, made through .NET (no command to look up); $r is the root folder's name, a backslash that the text may not hold
+    private const string TaskHead =
+        Strict + Decoder + "$r=[string][char]92;$s=[Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Service'));$s.Connect();";
 
     // the Windows error number out of whatever went wrong (15007: the log is not there; 1460: timed out); 1 means PowerShell gave none
     private const string Tail =
@@ -32,6 +37,15 @@ public static class RightsScripts
         "elseif($e -is [Diagnostics.Eventing.Reader.EventLogNotFoundException]){$n=15007}" +
         "elseif($e -is [ServiceProcess.TimeoutException]){$n=1460}" +
         "else{$n=1};if(-not $n){$n=1};exit $n};exit 0";
+
+    // Task Scheduler answers with an HRESULT, which PowerShell may turn into a .NET exception that still holds it (a missing file, access
+    // denied): a Windows error number inside it (0x8007xxxx) is given as that number, any other whole (0x80041326: disabled)
+    private const string TaskTail =
+        "}catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};$n=$e.HResult;" +
+        "if(($n -band 0xFFFF0000) -eq 0x80070000){$n=$n -band 0xFFFF};if(-not $n){$n=1};exit $n};exit 0";
+
+    // the task whose path was given, found from the root folder
+    private const string FindTask = "$t=$s.GetFolder($r).GetTask(";
 
     private const string ScTool = "& ([IO.Path]::Combine([Environment]::SystemDirectory,'sc.exe')) config $n 'start=' ";
     private const string StopEach =
@@ -82,6 +96,33 @@ public static class RightsScripts
     public static string CopyLog(string log, string query, string file) =>
         Head + "[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog(" +
         Data(log) + ",'LogName'," + Data(query) + "," + Data(file) + ")" + Tail;
+
+    /// <summary>Starts a task now. <paramref name="path"/> is its folder and name, \Folder\Name.</summary>
+    public static string RunTask(string path) => TaskHead + FindTask + Data(path) + ");$null=$t.Run($null)" + TaskTail;
+
+    /// <summary>Ends a task that is running.</summary>
+    public static string EndTask(string path) => TaskHead + FindTask + Data(path) + ");$t.Stop(0)" + TaskTail;
+
+    /// <summary>Switches a task on or off: a disabled task stays, and no trigger starts it.</summary>
+    public static string SetTaskEnabled(string path, bool enabled) =>
+        TaskHead + FindTask + Data(path) + ");$t.Enabled=" + (enabled ? "$true" : "$false") + TaskTail;
+
+    /// <summary>Deletes a task. There is no way back from Task Scheduler's side: the page saves the task's XML first.</summary>
+    public static string DeleteTask(string path) =>
+        TaskHead + "$p=" + Data(path) + ";$i=$p.LastIndexOf($r,[StringComparison]::Ordinal);" +
+        "$s.GetFolder($(if($i -gt 0){$p.Substring(0,$i)}else{$r})).DeleteTask($p.Substring($i+1),0)" + TaskTail;
+
+    /// <summary>Writes every task of this PC, the ones that only an administrator may see too, into a new XML file that the Spoke reads
+    /// without rights: a <c>&lt;Tasks&gt;</c> with a <c>&lt;T&gt;</c> for each, holding in this order the path, state number, last run, last result,
+    /// next run, description, author, account, run level and the task's own XML. Windows will not write over a file, so
+    /// <paramref name="file"/> must not exist. A task that closes itself off while it is read is left out.</summary>
+    public static string ListAllTasks(string file) =>
+        TaskHead + "$o=[IO.File]::Open(" + Data(file) + ",'CreateNew','Write','None');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
+        "$q={param($x)try{[Xml.XmlConvert]::VerifyXmlChars([string]$x)}catch{''}};" +
+        "$f={param($g)foreach($t in $g.GetTasks(1)){try{$i=$t.Definition;$a=$i.RegistrationInfo;$k=$i.Principal;" +
+        "$v=@($t.Path,[int]$t.State,$t.LastRunTime.ToString('o'),$t.LastTaskResult,$t.NextRunTime.ToString('o'),$a.Description,$a.Author,$(if($k.UserId){$k.UserId}else{$k.GroupId}),$k.RunLevel,$t.Xml);" +
+        "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',(& $q $x))};$w.WriteEndElement()}catch{}};" +
+        "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close()" + TaskTail;
 
     /// <summary>The arguments for Windows PowerShell that run a script above.</summary>
     /// <exception cref="RightsTooBigException">The command line would be longer than <see cref="MaxCommandLine"/>.</exception>
