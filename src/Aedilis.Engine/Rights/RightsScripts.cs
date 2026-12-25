@@ -13,8 +13,9 @@ namespace Aedilis.Engine.Rights;
 /// A script ends with the Windows error number as its exit code (0 is done); the pages turn it into words (<see cref="RightsOutcomes"/>).</summary>
 public static class RightsScripts
 {
-    /// <summary>Longest command line Spoke-Aedilis hands to Windows. Windows' own limit for starting a program with rights was
-    /// not measured; a change that needs more is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
+    /// <summary>Longest command line Spoke-Aedilis hands to Windows. Windows 11 (build 26200) started a program with rights from a
+    /// line of 2000, 8000 and 32000 characters; older Windows was not tried, so the Spoke stays at 2000. A change that needs more
+    /// is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
     public const int MaxCommandLine = 2000;
 
     private const string Head =
@@ -33,8 +34,9 @@ public static class RightsScripts
     private const string ScTool = "& ([IO.Path]::Combine([Environment]::SystemDirectory,'sc.exe')) config $n 'start=' ";
     private const string StopEach =
         "foreach($n in $l){$c=[ServiceProcess.ServiceController]::new($n);if($c.Status -ne 'Stopped'){$c.Stop();$c.WaitForStatus('Stopped','0:0:30')}};";
+    // a member that something else has started again is waited for, not started twice (Windows answers 1056 and the chain would stop there)
     private const string StartEach =
-        "foreach($n in $l){$c=[ServiceProcess.ServiceController]::new($n);$c.Start();$c.WaitForStatus('Running','0:0:30')}";
+        "foreach($n in $l){$c=[ServiceProcess.ServiceController]::new($n);if($c.Status -eq 'Stopped'){$c.Start()};$c.WaitForStatus('Running','0:0:30')}";
 
     /// <summary>Starts one service and waits until it runs.</summary>
     public static string Start(string name) =>
