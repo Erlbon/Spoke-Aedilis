@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -157,7 +158,7 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         int code;
         try
         {
-            code = await Elevate(RightsScripts.CopyLog(log.Name, new EventFilter { From = DateTimeOffset.Now.AddDays(-CopyDays) }.ToXPath(), file));
+            code = await Elevate(RightsScripts.CopyLog(log.Name, new EventFilter { From = DateTimeOffset.Now.AddDays(-CopyDays) }.ToXPath(), file, UserSid()));
         }
         finally
         {
@@ -178,6 +179,13 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         (_copyFile, _copyOf, _copyTime) = (file, log.Name, DateTime.Now);
         await ReadFirstAsync(cts);
     });
+
+    // the account that runs this page; the one that has the rights may be another, and it must let this one delete the copy
+    private static string UserSid()
+    {
+        using var me = WindowsIdentity.GetCurrent();
+        return me.User!.Value;
+    }
 
     /// <summary>Opens a saved .evtx file as a log of its own, at the top of the list of logs.</summary>
     public Task OpenFileAsync(string file)

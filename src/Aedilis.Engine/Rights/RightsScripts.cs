@@ -93,7 +93,7 @@ public static class RightsScripts
 
     /// <summary>Copies the events of a log that match a query into a new .evtx file, which the Spoke then reads without rights.
     /// Windows will not write over a file, so <paramref name="file"/> must not exist.</summary>
-    public static string CopyLog(string log, string query, string file) =>
+    public static string CopyLog(string log, string query, string file, string userSid) =>
         Head + "[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog(" +
         Data(log) + ",'LogName'," + Data(query) + "," + Data(file) + ")" + Tail;
 

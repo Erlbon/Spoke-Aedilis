@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using Aedilis.Engine.Rights;
@@ -22,6 +24,9 @@ public class RightsTests
 
     private const string Query = "*[System[TimeCreated[@SystemTime>='2026-12-17T21:00:00.000Z']]]";
 
+    // made up, so that no file can already hold a rule for it
+    private const string UserSid = "S-1-5-21-1004336348-1177238915-682003330-1001";
+
     // every builder that takes a name; the last four go through sc.exe, which cannot carry a double quote or a control character
     private static readonly (Func<string, string> Build, bool ThroughSc)[] Builders =
     [
@@ -29,7 +34,7 @@ public class RightsTests
         (n => RightsScripts.Stop([n]), false),
         (n => RightsScripts.Stop(["Other one", n, "Third"]), false),
         (n => RightsScripts.Restart(["Other one", n]), false),
-        (n => RightsScripts.CopyLog(n, Query, Path.Combine(Path.GetTempPath(), "x y", n + ".evtx")), false),
+        (n => RightsScripts.CopyLog(n, Query, Path.Combine(Path.GetTempPath(), "x y", n + ".evtx"), UserSid), false),
         (n => RightsScripts.RunTask(n), false),
         (n => RightsScripts.EndTask(n), false),
         (n => RightsScripts.SetTaskEnabled(n, true), false),
@@ -186,7 +191,7 @@ public class RightsTests
         string file = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N") + ".evtx");
         try
         {
-            Assert.Equal(15007, RunPlain(RightsScripts.CopyLog(Ghost + "log", "*", file)));
+            Assert.Equal(15007, RunPlain(RightsScripts.CopyLog(Ghost + "log", "*", file, UserSid)));
             Assert.False(File.Exists(file));
         }
         finally
@@ -237,6 +242,35 @@ public class RightsTests
         {
             if (File.Exists(file)) File.Delete(file);
         }
+    }
+
+    [Fact]
+    public void The_copy_of_a_log_gets_a_rule_that_lets_the_user_who_asked_delete_it()
+    {
+        // Windows gives the exported file the default rights of the account that has the rights (administrators and the system): without
+        // a rule of its own the user who asked could never delete it (found in a VM, 25 Dec 2026)
+        string file = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N") + ".evtx");
+        try
+        {
+            Assert.Equal(0, RunCopyOfApplicationLog(RightsScripts.CopyLog("Application", Query, file, UserSid)));
+            var rules = new FileInfo(file).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>();
+            Assert.Contains(rules, r => r.IdentityReference.Value == UserSid && r.AccessControlType == AccessControlType.Allow
+                                        && r.FileSystemRights.HasFlag(FileSystemRights.Delete));
+        }
+        finally
+        {
+            if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void The_longest_copy_of_a_log_still_fits_in_one_command_line()
+    {
+        // a log's name has at most 255 characters (Windows' limit, from memory); this SID has seven sub-authorities, an account's usual is five
+        string longest = RightsScripts.CopyLog(new string('x', 255), "*[System[TimeCreated[@SystemTime>='2026-12-17T21:00:00.000Z']]]",
+            Path.Combine(Path.GetTempPath(), new string('u', 100), "Spoke-Aedilis", Guid.NewGuid().ToString("N") + ".evtx"),
+            "S-1-5-21-4294967295-4294967295-4294967295-4294967295-4294967295-4294967295-4294967295");
+        Assert.True(RightsScripts.CommandLine(longest).Length <= RightsScripts.MaxCommandLine);
     }
 
     [Theory]
@@ -322,6 +356,20 @@ public class RightsTests
     private static int RunPlain(string script, string? pathFirst = null)
     {
         Assert.Contains(Ghost, string.Join(' ', DataIn(script)));
+        return Run(script, pathFirst);
+    }
+
+    // The one script run without a ghost: a copy of the Application log (anybody may read it) into the temp folder; it changes nothing.
+    private static int RunCopyOfApplicationLog(string script)
+    {
+        var data = DataIn(script);
+        Assert.Equal("Application", data[0]);
+        Assert.StartsWith(Path.GetTempPath(), data[2]);
+        return Run(script, null);
+    }
+
+    private static int Run(string script, string? pathFirst)
+    {
         var info = new ProcessStartInfo(Elevation.PowerShell, RightsScripts.CommandLine(script))
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,

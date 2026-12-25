@@ -1,3 +1,4 @@
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -297,7 +298,8 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     private static void Choose(EventsPage page, string log) =>
         page.LogBox.SelectedIndex = page.LogBox.Items.Cast<object>().ToList().FindIndex(item => item.ToString()!.StartsWith(log));
 
-    /// <summary>What a copy script was given: the log, the query and the file, in the order the script holds them (base64 between quotes).</summary>
+    /// <summary>What a copy script was given: the log, the query, the file and the SID of the user who asked, in the order the script holds them
+    /// (base64 between quotes).</summary>
     private static string[] DataIn(string script) =>
         Regex.Matches(script, @"\(& \$d '([^']*)'\)").Select(m => Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value))).ToArray();
 
@@ -349,6 +351,7 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
             Assert.Contains("@SystemTime>='", data[1]);
             Assert.Equal(folder, Path.GetDirectoryName(data[2]));
             Assert.Equal(".evtx", Path.GetExtension(data[2]));
+            Assert.Equal(WindowsIdentity.GetCurrent().User!.Value, data[3]);   // the account that runs the page, not the one that has the rights
             Assert.Equal(EventSource.File(data[2]), log.Opened.Last().Source);
             Assert.NotEmpty(page.Shown);
             Assert.Equal(Visibility.Collapsed, page.Notice.Visibility);
