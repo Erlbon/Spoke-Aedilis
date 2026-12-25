@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -104,6 +105,11 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
 
     public static string DefaultCopyFolder => Path.Combine(Path.GetTempPath(), SingleInstance.Named("Spoke-Aedilis", SingleInstance.IsElevated));
 
+    /// <summary>Where the elevated copy of a log is exported to before the Spoke, with its own ordinary rights, moves it into
+    /// <see cref="CopyFolder"/> and deletes this folder: named the same way <see cref="RightsScripts.CopyLog"/> names it.</summary>
+    public static string StagingFolder(string stagingId) =>
+        Path.Combine(Path.GetDirectoryName(Environment.SystemDirectory)!, "Temp", "Spoke-Aedilis-" + stagingId);
+
     /// <summary>Deletes the copies of logs that an earlier run left behind because it was ended by force.</summary>
     public static void DeleteLeftoverCopies(string folder)
     {
@@ -155,7 +161,8 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     public Task AskForRightsAsync() => Run(async cts =>
     {
         var log = CurrentLog;
-        string file = Path.Combine(CopyFolder, Guid.NewGuid().ToString("N") + ".evtx");
+        string stagingId = Guid.NewGuid().ToString("N");
+        string file = Path.Combine(CopyFolder, stagingId + ".evtx");
         try
         {
             Directory.CreateDirectory(CopyFolder);
@@ -172,7 +179,8 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         int code;
         try
         {
-            code = await Elevate(RightsScripts.CopyLog(log.Name, new EventFilter { From = DateTimeOffset.Now.AddDays(-CopyDays) }.ToXPath(), file));
+            code = await Elevate(RightsScripts.CopyLog(log.Name, new EventFilter { From = DateTimeOffset.Now.AddDays(-CopyDays) }.ToXPath(), stagingId,
+                WindowsIdentity.GetCurrent().User!.Value));
         }
         finally
         {
@@ -187,6 +195,22 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
                     ? Texts.Say(Phrase.PowerShellNoReason)
                     : $"{RightsOutcomes.WindowsMessage(code)} {Texts.Say(Phrase.WindowsError, code)}");
             return;
+        }
+        // the script left the copy in a folder of its own, under Windows' own temp folder: moved out here, with the Spoke's own
+        // ordinary rights, because the script must never write to a path the asking process gave it (card 4274A, the redirect fix)
+        string staging = StagingFolder(stagingId);
+        try
+        {
+            File.Move(Path.Combine(staging, "log.evtx"), file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _message = Texts.Say(Phrase.CouldNotCopyLog, log.Name, e.Message);
+            return;
+        }
+        finally
+        {
+            TryDeleteFolder(staging);
         }
         ClearEvents();   // closes what was read from an older copy, so that it can be deleted
         DeleteCopy();
@@ -295,6 +319,17 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     {
         if (_copyFile != null) TryDelete(_copyFile);
         _copyFile = _copyOf = null;
+    }
+
+    private static void TryDeleteFolder(string folder)
+    {
+        try
+        {
+            Directory.Delete(folder, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     // a file that is still open or held by a scanner stays until the next start deletes it
