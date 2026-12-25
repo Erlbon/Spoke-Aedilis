@@ -53,8 +53,9 @@ were not driven in the machine).
   matches; a click on a match goes to it; copy path, name and value. It only reads. A key that Windows keeps closed to a
   plain user is shown and says so when it is picked. The search leaves out binary data and `CurrentControlSet` (a link to
   one of the ControlSets, which it visits anyway). A button opens Windows' own Registry Editor.
-- **The window.** One window for each Windows session. Roda's look (Metal Light or Dark, from Roda's settings) and
-  words (English and Norwegian, from Roda's language). Every button, box and list has a name for a screen reader, tested
+- **The window.** One window for each Windows session and each kind of rights (a program started with administrator
+  rights has its own). Roda's look (Metal Light or Dark, from Roda's settings) and words (English and Norwegian, from
+  Roda's language). Every button, box and list has a name for a screen reader, tested
 in both languages; not tried with a real screen reader.
 
 ## How administrator rights are asked for
@@ -70,7 +71,8 @@ folders for a command it has not loaded yet, and a user can write there. The scr
 `src/Aedilis.Engine/Rights/RightsScripts.cs`, with tests that run them without rights against names that cannot exist.
 
 What is left on disk: the copy of the Security log that the Events page reads, in this program's own folder in the
-temporary folder (deleted when you leave the log, close the window or refresh; a copy that a crash, or closing the window
+temporary folder (a program started with administrator rights has a folder of its own, so that neither deletes the other's
+copy; deleted when you leave the log, close the window or refresh; a copy that a crash, or closing the window
 while Windows is still making it, left behind is deleted the next time the program starts); the same folder holds the
 copy of all tasks for as long as it takes to read it; the `.xml` copies of tasks you delete, in the folder you chose;
 and one small settings file in your profile (`Spoke-Aedilis\settings.json` under your application data) that

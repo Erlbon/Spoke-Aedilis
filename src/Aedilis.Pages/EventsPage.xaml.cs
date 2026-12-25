@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Xml;
 using System.Xml.Linq;
+using Aedilis.Engine;
 using Aedilis.Engine.Events;
 using Aedilis.Engine.Rights;
 using Microsoft.Win32;
@@ -101,7 +102,7 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     /// <summary>The folder for the copies of logs: one of this Spoke's own in the temp folder, so that nothing else is in it.</summary>
     public string CopyFolder { get; set; } = DefaultCopyFolder;
 
-    public static string DefaultCopyFolder => Path.Combine(Path.GetTempPath(), "Spoke-Aedilis");
+    public static string DefaultCopyFolder => Path.Combine(Path.GetTempPath(), SingleInstance.Named("Spoke-Aedilis", SingleInstance.IsElevated));
 
     /// <summary>Deletes the copies of logs that an earlier run left behind because it was ended by force.</summary>
     public static void DeleteLeftoverCopies(string folder)
