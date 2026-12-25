@@ -31,6 +31,7 @@ public class PictureTests
             Keep(folder, $"events-needs-rights-{look}", await EventsPicture(dark, "rights"));
             Keep(folder, $"events-copy-{look}", await EventsPicture(dark, "copy"));
             Keep(folder, $"tasks-{look}", await TasksPicture(dark));
+            Keep(folder, $"devices-{look}", await DevicesPicture(dark));
             Keep(folder, $"window-{look}", await WindowPicture(dark));
         }
         Texts.Language = "en";
@@ -120,6 +121,14 @@ public class PictureTests
         var page = new TasksPage(dark, TasksTests.Several);
         await page.LoadAsync();
         page.List.SelectedIndex = page.Shown.ToList().FindIndex(t => t.Name == "Backup");
+        return await PageActions.Render(page, Width, Height);
+    }
+
+    private static async Task<BitmapSource> DevicesPicture(bool dark)
+    {
+        var page = new DevicesPage(dark, DevicesTests.Several);
+        await page.LoadAsync();
+        page.List.SelectedIndex = page.Shown.ToList().FindIndex(d => d.Problem == 28);
         return await PageActions.Render(page, Width, Height);
     }
 

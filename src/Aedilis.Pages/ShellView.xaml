@@ -11,8 +11,8 @@
         <WrapPanel DockPanel.Dock="Top" Margin="14,10,14,0" AutomationProperties.Name="{pages:Say ToolsStrip}">
             <Button x:Name="ServicesTab" Style="{DynamicResource RodaSegment}" Content="{pages:Say Services}" Padding="16,4" Margin="0,0,4,0" />
             <Button x:Name="EventsTab" Style="{DynamicResource RodaSegment}" Content="{pages:Say Events}" Padding="16,4" Margin="0,0,4,0" />
-            <Button x:Name="TasksTab" Style="{DynamicResource RodaSegment}" Content="{pages:Say Tasks}" Padding="16,4" Margin="0,0,24,0" />
-            <Button x:Name="DevicesButton" Style="{DynamicResource RodaButton}" Padding="12,4" Margin="0,0,8,0" ToolTip="{pages:Say OpensWindowsTool}" />
+            <Button x:Name="TasksTab" Style="{DynamicResource RodaSegment}" Content="{pages:Say Tasks}" Padding="16,4" Margin="0,0,4,0" />
+            <Button x:Name="DevicesTab" Style="{DynamicResource RodaSegment}" Content="{pages:Say Devices}" Padding="16,4" Margin="0,0,24,0" />
             <Button x:Name="RegistryButton" Style="{DynamicResource RodaButton}" Padding="12,4" ToolTip="{pages:Say OpensWindowsTool}" />
         </WrapPanel>
         <ContentControl x:Name="Host" Focusable="False" IsTabStop="False" />

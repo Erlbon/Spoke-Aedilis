@@ -5,9 +5,9 @@ using System.Windows.Controls;
 namespace Aedilis.Pages;
 
 /// <summary>The pages that are built.</summary>
-public enum AedilisPage { Services, Events, Tasks }
+public enum AedilisPage { Services, Events, Tasks, Devices }
 
-/// <summary>What the program was started with: <c>aedilis [services|events|tasks] [--settings file]</c>. Without a page's name, or with one
+/// <summary>What the program was started with: <c>aedilis [services|events|tasks|devices] [--settings file]</c>. Without a page's name, or with one
 /// that is not known, the Services page is shown; the settings file is Roda's, when Roda starts the program and knows where it keeps it.</summary>
 public sealed record StartOptions(AedilisPage Page, string? SettingsFile)
 {
@@ -49,13 +49,16 @@ public partial class ShellView : UserControl, IDisposable
         {
             AedilisPage.Services => new ServicesPage(dark),
             AedilisPage.Events => new EventsPage(dark),
-            _ => new TasksPage(dark),
+            AedilisPage.Tasks => new TasksPage(dark),
+            _ => new DevicesPage(dark),
         });
         Look.Palette.Apply(Resources, dark);
         InitializeComponent();
-        Tool(DevicesButton, Phrase.Devices, WindowsTools.DeviceManager);
         Tool(RegistryButton, Phrase.Registry, WindowsTools.RegistryEditor);
-        _tabs = new() { [AedilisPage.Services] = ServicesTab, [AedilisPage.Events] = EventsTab, [AedilisPage.Tasks] = TasksTab };
+        _tabs = new()
+        {
+            [AedilisPage.Services] = ServicesTab, [AedilisPage.Events] = EventsTab, [AedilisPage.Tasks] = TasksTab, [AedilisPage.Devices] = DevicesTab,
+        };
         foreach (var (page, tab) in _tabs) tab.Click += async (_, _) => await ShowPageAsync(page);
     }
 
