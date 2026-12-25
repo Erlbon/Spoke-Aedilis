@@ -326,6 +326,26 @@ public class RightsTests
     }
 
     [Fact]
+    public void The_copy_of_all_tasks_refuses_a_staging_folder_that_is_already_there()
+    {
+        // a same-user program that learned or guessed the staging id and planted the folder first must never have its rights trusted
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Ghost + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId));
+            string script = Redirected(RightsScripts.ListAllTasks(stagingId, UserSid), own.FullName);
+            Assert.NotEqual(0, RunPlain(script));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "tasks.xml")));
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
     public void The_copy_of_a_log_is_left_in_a_folder_the_script_never_writes_outside_of_and_does_not_delete()
     {
         // the script must never write to a path the asking process gave it (the chosen-name redirect, found 25 Dec 2026): it only
@@ -344,6 +364,27 @@ public class RightsTests
             Assert.True(File.Exists(Path.Combine(staging, "log.evtx")));
             var rules = new DirectoryInfo(staging).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier));
             Assert.Contains(rules.Cast<FileSystemAccessRule>(), r => r.IdentityReference.Value == UserSid && r.AccessControlType == AccessControlType.Allow);
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_copy_of_a_log_refuses_a_staging_folder_that_is_already_there()
+    {
+        // same reasoning as ListAllTasks: CreateDirectory(path, security) does nothing to a folder that already exists, so the script
+        // must refuse rather than trust rights it did not just set itself
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId));
+            string script = RightsScripts.CopyLog("Application", Query, stagingId, UserSid);
+            Assert.NotEqual(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "log.evtx")));
         }
         finally
         {

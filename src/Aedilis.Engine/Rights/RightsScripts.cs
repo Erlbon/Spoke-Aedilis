@@ -106,10 +106,14 @@ public static class RightsScripts
     /// this one folder, which it makes and names itself from <paramref name="stagingId"/> (picked by the asking process, so it can find
     /// the folder again) and from Windows' own system directory, not from the environment, which the user sets. It is the Spoke
     /// itself, with its own ordinary rights, that moves the copy out of this folder and deletes the folder afterwards (<paramref
-    /// name="userSid"/> is why it may). This folder is deleted here only when the export itself failed.</summary>
+    /// name="userSid"/> is why it may). .NET's own <c>CreateDirectory(path, security)</c> does nothing to a folder that is already
+    /// there (it does not set the rights given to it), so the script refuses outright if its folder already exists, rather than
+    /// trust whatever rights a same-user program may have given a folder it planted there first under a guessed or overheard id.
+    /// This folder is deleted here only when the export itself failed.</summary>
     public static string CopyLog(string log, string query, string stagingId, string userSid) =>
         Head + "$l=" + Data(log) + ";$q=" + Data(query) + ";" +
         "$t=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp','Spoke-Aedilis-'+" + Data(stagingId) + ");" +
+        "if([IO.Directory]::Exists($t)){throw [UnauthorizedAccessException]::new('x')};" +
         "$s=[Security.AccessControl.DirectorySecurity]::new();$s.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;'+" +
         Data(userSid) + "+')');" +
         "$null=[IO.Directory]::CreateDirectory($t,$s);" +
@@ -147,12 +151,14 @@ public static class RightsScripts
     ///
     /// As <see cref="CopyLog"/>: the elevated script never writes to a path the asking process gave it. It only ever writes inside one
     /// folder of its own, named from <paramref name="stagingId"/> (picked by the asking process) and from Windows' own system directory,
-    /// granted to administrators, the system and the asking user's own SID (<paramref name="userSid"/>). It is the Spoke itself, with
-    /// its own ordinary rights, that moves the copy out of this folder and deletes the folder afterwards. This folder is deleted here
-    /// only when the write itself failed (Windows will not write over the file, so a second try with the same <paramref name="stagingId"/>
-    /// fails here too).</summary>
+    /// granted to administrators, the system and the asking user's own SID (<paramref name="userSid"/>); as there, the script refuses
+    /// outright if that folder already exists, rather than trust whatever rights it was given by whoever made it first. It is the
+    /// Spoke itself, with its own ordinary rights, that moves the copy out of this folder and deletes the folder afterwards. This
+    /// folder is deleted here only when the write itself failed (Windows will not write over the file, so a second try with the same
+    /// <paramref name="stagingId"/> fails here too).</summary>
     public static string ListAllTasks(string stagingId, string userSid) =>
         TaskHead + "$z=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp','Spoke-Aedilis-'+" + Data(stagingId) + ");" +
+        "if([IO.Directory]::Exists($z)){throw [UnauthorizedAccessException]::new('x')};" +
         "$y=[Security.AccessControl.DirectorySecurity]::new();$y.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;'+" +
         Data(userSid) + "+')');" +
         "$null=[IO.Directory]::CreateDirectory($z,$y);" +
