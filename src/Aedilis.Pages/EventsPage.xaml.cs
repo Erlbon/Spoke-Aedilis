@@ -360,6 +360,10 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         {
             _needsRights = true;
         }
+        catch (NeedsRightsException)
+        {
+            _message = Texts.Say(Phrase.FileNeedsRights, log.Name);
+        }
         catch (Exception e) when (e is not OperationCanceledException)   // Windows' own words: the log is gone, the file is damaged, the service is off
         {
             _message = Texts.Say(Phrase.CouldNotReadLog, log.Name, e.Message);

@@ -113,10 +113,12 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.False(page.Status.Waiting);
     });
 
-    [Fact]
-    public Task A_saved_file_that_Windows_refuses_is_said_in_Windows_words_and_offers_no_question_for_rights() => UiThread.Run(async () =>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("nb")]
+    public Task A_saved_file_that_needs_rights_is_said_in_the_programs_language_and_offers_no_question_for_rights(string language) => UiThread.Run(async () =>
     {
-        Texts.Language = "en";
+        Texts.Language = language;
         string file = Path.Combine(Path.GetTempPath(), "refused-" + Guid.NewGuid().ToString("N") + ".evtx");
         var log = FakeLog.Of(10);
         log.NeedsRightsFor = file;
@@ -126,7 +128,8 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         await page.OpenFileAsync(file);
 
         Assert.Equal(Visibility.Collapsed, page.NoticeButtons.Visibility);
-        Assert.Equal(Texts.Say(Phrase.CouldNotReadLog, Path.GetFileName(file), $"The log {file} needs administrator rights."), page.Status.Text);
+        Assert.Equal(Texts.Say(Phrase.FileNeedsRights, Path.GetFileName(file)), page.Status.Text);
+        Assert.DoesNotContain("The log", page.Status.Text);
     });
 
     [Fact]
