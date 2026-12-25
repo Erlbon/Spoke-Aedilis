@@ -27,7 +27,7 @@ public class RightsTests
     // made up, so that no file can already hold a rule for it
     private const string UserSid = "S-1-5-21-1004336348-1177238915-682003330-1001";
 
-    // every builder that takes a name; the last four go through sc.exe, which cannot carry a double quote or a control character
+    // every builder that takes a name; the ones marked go through sc.exe or pnputil, which cannot carry a double quote or a control character
     private static readonly (Func<string, string> Build, bool ThroughSc)[] Builders =
     [
         (n => RightsScripts.Start(n), false),
@@ -48,6 +48,11 @@ public class RightsTests
         (n => RightsScripts.SetStartup(n, StartKind.Manual), true),
         (n => RightsScripts.SetStartup(n, StartKind.Disabled), true),
         (n => RightsScripts.SetManualAndStart(n), true),
+        (n => RightsScripts.SetDeviceEnabled(n, true), true),
+        (n => RightsScripts.SetDeviceEnabled(n, false), true),
+        (n => RightsScripts.UninstallDevice(n, null), true),
+        (n => RightsScripts.UninstallDevice(n, "oem12.inf"), true),
+        (n => RightsScripts.RollBackDriver(n), true),
     ];
 
     private static bool ScCanCarry(string name) => name.Length > 0 && !name.Any(c => c == '"' || char.IsControl(c));
@@ -213,6 +218,74 @@ public class RightsTests
                      RightsScripts.ListAllTasks(file),
                  })
             Assert.True(RightsScripts.CommandLine(script).Length <= RightsScripts.MaxCommandLine, script.Length.ToString());
+    }
+
+    [Fact]
+    public void A_device_change_fits_one_question_for_the_longest_instance_id_and_only_fixed_text_names_a_program()
+    {
+        string id = @"ROOT\" + new string('x', 195);   // Windows allows 200 characters in an instance id
+        foreach (string script in new[]
+                 {
+                     RightsScripts.SetDeviceEnabled(id, false), RightsScripts.UninstallDevice(id, "oem12345.inf"), RightsScripts.RollBackDriver(id),
+                     RightsScripts.ScanDevices(),
+                 })
+            Assert.True(RightsScripts.CommandLine(script).Length <= RightsScripts.MaxCommandLine, script.Length.ToString());
+
+        var (errors, commands) = Parse([RightsScripts.SetDeviceEnabled(id, true), RightsScripts.UninstallDevice(id, "oem1.inf"), RightsScripts.RollBackDriver(id), RightsScripts.ScanDevices()]);
+        Assert.Equal(0, errors);
+        Assert.Empty(commands);
+        Assert.Contains("[IO.Path]::Combine([Environment]::SystemDirectory,'pnputil.exe')", RightsScripts.ScanDevices());
+    }
+
+    [Theory]
+    [InlineData("/force")]
+    [InlineData("-x")]
+    [InlineData("")]
+    [InlineData("a\"b")]
+    [InlineData("a\nb")]
+    [InlineData(@"ROOT\a b\")]   // PowerShell 5.1 quotes it and the last backslash then escapes the closing quote
+    public void An_instance_id_that_pnputil_could_read_as_an_option_is_refused_before_any_script_is_made(string id)
+    {
+        Assert.Throws<ArgumentException>(() => RightsScripts.SetDeviceEnabled(id, false));
+        Assert.Throws<ArgumentException>(() => RightsScripts.UninstallDevice(id, null));
+        Assert.Throws<ArgumentException>(() => RightsScripts.RollBackDriver(id));
+    }
+
+    [Theory]
+    [InlineData("display.inf")]
+    [InlineData("oem1.inf /force")]
+    [InlineData(@"..\oem1.inf")]
+    [InlineData("oem.inf")]
+    [InlineData("oem1.inf\n")]   // $ would let a final line break through
+    public void Only_a_package_in_the_driver_store_under_an_oem_name_can_be_deleted(string package)
+    {
+        Assert.Throws<ArgumentException>(() => RightsScripts.UninstallDevice(@"ROOT\x", package));
+    }
+
+    [Fact]
+    public void A_device_that_does_not_exist_changes_nothing_and_a_package_that_is_not_there_is_not_deleted()
+    {
+        string ghost = Ghost + Guid.NewGuid().ToString("N");
+        // measured on Windows 11 (10.0.26100): pnputil says nothing and ends with 0 for an id that no device has, so the page must read the
+        // devices again to say what became of the change; the package that no store holds is refused by Windows with its own number
+        Assert.Equal(0, RunPlain(RightsScripts.SetDeviceEnabled(ghost, false)));
+        Assert.Equal(0, RunPlain(RightsScripts.SetDeviceEnabled(ghost, true)));
+        Assert.Equal(0, RunPlain(RightsScripts.UninstallDevice(ghost, null)));
+        Assert.Equal(RightsOutcomes.DriverPackageKept, RunPlain(RightsScripts.UninstallDevice(ghost, "oem99999.inf")));
+    }
+
+    [Fact]
+    public void The_roll_back_script_opens_a_device_and_gives_Windows_error_number_without_the_roll_back_itself_ever_being_called()
+    {
+        const string real = "$c::DiRollbackDriver($s,$g,[IntPtr]::Zero,1,$q)";   // the only place that changes a driver
+        string Without(string id) => RightsScripts.RollBackDriver(id).Replace(real, "$true");
+        Assert.Equal(1, Regex.Count(RightsScripts.RollBackDriver("x"), Regex.Escape(real)));   // the call is there exactly once, and the test cuts it out
+
+        // setup's own error number for an id that is no device (0xE0000205, as a whole number below zero): the error is read right
+        Assert.Equal(unchecked((int)0xE0000205), RunPlain(Without(Ghost + Guid.NewGuid().ToString("N"))));
+        // a device that is there is opened, read only, in the data layout of this PC's PowerShell
+        string present = Aedilis.Engine.Devices.DeviceReader.Read().First(d => d.Present).InstanceId;
+        Assert.Equal(0, Run(Without(present), null));
     }
 
     [Fact]

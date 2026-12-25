@@ -30,6 +30,12 @@ public enum RightsOutcome
     TaskDisabled,
     /// <summary>A task of that name is there already (Windows error 183): making a task never writes over one.</summary>
     AlreadyExists,
+    /// <summary>Done, but Windows needs a restart to finish it (3010).</summary>
+    RestartNeeded,
+    /// <summary>The device has no earlier driver to go back to (259, ERROR_NO_MORE_ITEMS): nothing was changed.</summary>
+    NoEarlierDriver,
+    /// <summary>The device was removed, but Windows would not delete its driver package (another device uses it).</summary>
+    DriverPackageKept,
     /// <summary>PowerShell stopped without a Windows error number (exit code 1): nothing more is known.</summary>
     NoReason,
     /// <summary>Anything else: the page tells Windows' own message for the number.</summary>
@@ -38,6 +44,13 @@ public enum RightsOutcome
 
 public static class RightsOutcomes
 {
+    /// <summary>Not a Windows error number (those stop at 65535): what the uninstall script ends with when the device was removed and
+    /// the driver package was not.</summary>
+    public const int DriverPackageKept = 99999;
+
+    /// <summary>What pnputil and DiRollbackDriver end with when the change is made and a restart is needed to finish it.</summary>
+    public const int RestartNeeded = 3010;
+
     /// <summary>The kind of outcome for a script's exit code (Windows error numbers, as winerror.h lists them).</summary>
     public static RightsOutcome Of(int code) => code switch
     {
@@ -47,6 +60,9 @@ public static class RightsOutcomes
         2 => RightsOutcome.NotFound,
         5 => RightsOutcome.AccessDenied,
         183 => RightsOutcome.AlreadyExists,
+        259 => RightsOutcome.NoEarlierDriver,
+        RestartNeeded => RightsOutcome.RestartNeeded,
+        DriverPackageKept => RightsOutcome.DriverPackageKept,
         unchecked((int)0x80041326) => RightsOutcome.TaskDisabled,
         1051 => RightsOutcome.OthersNeedIt,
         1053 => RightsOutcome.NoAnswer,

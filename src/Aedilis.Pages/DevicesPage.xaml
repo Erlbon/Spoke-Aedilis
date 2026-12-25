@@ -6,8 +6,8 @@
              FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
              Background="{DynamicResource SettingsWindowBackground}"
              AutomationProperties.Name="{pages:Say Devices}">
-    <!-- The Devices page: the devices above (by class, then name, until a heading is clicked), the picked device's details below, the
-         wait line at the foot. It only reads. -->
+    <!-- The Devices page: the devices above (by class, then name, until a heading is clicked), the picked device's details below with the
+         changes that Windows asks rights for, the wait line at the foot. -->
     <Grid Margin="14,10,14,8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -40,6 +40,10 @@
                         Command="ApplicationCommands.Copy" Padding="12,3" Margin="0,0,8,0" />
                 <Button x:Name="SaveButton" Style="{DynamicResource RodaButton}" Content="{pages:Say SaveList}" Command="ApplicationCommands.SaveAs"
                         Padding="12,3" Margin="0,0,8,0" />
+                <Button x:Name="ScanButton" Style="{DynamicResource RodaButton}" ToolTip="{pages:Say ScanDevicesTip}" Padding="12,3" Margin="0,0,8,0"
+                        AutomationProperties.Name="{pages:Say ScanDevices}">
+                    <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say ScanDevices}" /><look:Shield /></StackPanel>
+                </Button>
                 <Button x:Name="OpenToolButton" Style="{DynamicResource RodaButton}" Content="{pages:Say OpenWindowsDevices}" Padding="12,3" />
             </StackPanel>
         </WrapPanel>
@@ -103,7 +107,31 @@
 
             <look:CutBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <TextBlock x:Name="PickHint" Text="{pages:Say PickDevice}" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" />
+                    <!-- The changes: each button asks Windows for administrator rights, once (the shield). A question, a refusal in plain
+                         words or a result stands in the strip above the buttons. -->
+                    <StackPanel x:Name="Actions" Grid.Row="1" Margin="14,0,14,10" Visibility="Collapsed">
+                        <StackPanel Style="{DynamicResource DoubleRule}" Margin="0,0,0,8"><Border /><Border Margin="0,1,0,0" /></StackPanel>
+                        <pages:ChangeStrip x:Name="Strip" />
+                        <WrapPanel>
+                            <Button x:Name="DisableButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say DisableDevice}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say DisableDevice}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="EnableButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say EnableDevice}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say EnableDevice}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="UninstallButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,8,4" AutomationProperties.Name="{pages:Say UninstallDevice}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say UninstallDevice}" /><look:Shield /></StackPanel>
+                            </Button>
+                            <Button x:Name="RollBackButton" Style="{DynamicResource RodaButton}" Padding="12,3" Margin="0,0,0,4" AutomationProperties.Name="{pages:Say RollBackDriver}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="{pages:Say RollBackDriver}" /><look:Shield /></StackPanel>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
                     <ScrollViewer x:Name="Details" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                         <Grid Margin="14,10,14,12">
                             <Grid.ColumnDefinitions>

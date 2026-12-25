@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using Aedilis.Engine.Devices;
 using Aedilis.Engine.Services;
 
 namespace Aedilis.Engine.Rights;
@@ -49,6 +50,9 @@ public static class RightsScripts
     // the text that was compressed (Deflate) and then put in base64, so that a whole task fits the command line
     internal const string Inflater =
         "$z={[IO.StreamReader]::new([IO.Compression.DeflateStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String($args[0])),[IO.Compression.CompressionMode]::Decompress),[Text.Encoding]::UTF8).ReadToEnd()};";
+
+    // pnputil.exe, Windows' own tool, by its full name so that nothing of the user's can stand in for it
+    private const string DeviceHead = Strict + Decoder + "$p=[IO.Path]::Combine([Environment]::SystemDirectory,'pnputil.exe');";
 
     // the task whose path was given, found from the root folder
     private const string FindTask = "$t=$s.GetFolder($r).GetTask(";
@@ -146,6 +150,56 @@ public static class RightsScripts
         "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',(& $q $x))};$w.WriteEndElement()}catch{}};" +
         "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close()" + TaskTail;
 
+    /// <summary>Switches a device on or off with Windows' own pnputil.exe. Windows refuses a device that the system cannot do without.</summary>
+    /// <exception cref="ArgumentException">The instance id could be read as an option of pnputil, or holds a double quote or control character.</exception>
+    public static string SetDeviceEnabled(string instanceId, bool enabled)
+    {
+        RequireInstanceId(instanceId);
+        return DeviceHead + "$n=" + Data(instanceId) + ";$o=& $p '" + (enabled ? "/enable-device" : "/disable-device") + "' $n;exit $LASTEXITCODE" + Tail;
+    }
+
+    /// <summary>Removes a device (Device Manager's Uninstall device) and, when <paramref name="driverPackage"/> is given, then deletes that
+    /// package from the driver store, which Windows refuses while another device uses it: the device stays removed and the script ends
+    /// with <see cref="RightsOutcomes.DriverPackageKept"/>. A restart that Windows asks for (3010) is the exit code when all else worked.</summary>
+    /// <exception cref="ArgumentException">As for <see cref="SetDeviceEnabled"/>, or the package is not a name such as oem12.inf.</exception>
+    public static string UninstallDevice(string instanceId, string? driverPackage)
+    {
+        RequireInstanceId(instanceId);
+        if (driverPackage != null && !DeviceEntry.IsOwnPackage(driverPackage))
+            throw new ArgumentException("Only a package that was added to the driver store (oem12.inf) can be deleted.", nameof(driverPackage));
+        string delete = driverPackage == null ? "" :
+            "$o=& $p '/delete-driver' " + Data(driverPackage) + ";$f=$LASTEXITCODE;if($f -ne 0 -and $f -ne 3010){exit " + RightsOutcomes.DriverPackageKept + "};$e=[Math]::Max($e,$f);";
+        return DeviceHead + "$n=" + Data(instanceId) + ";$o=& $p '/remove-device' $n;$e=$LASTEXITCODE;if($e -ne 0 -and $e -ne 3010){exit $e};" + delete + "exit $e" + Tail;
+    }
+
+    /// <summary>Asks Windows to look for hardware that was added or removed (Device Manager's Scan for hardware changes).</summary>
+    public static string ScanDevices() => DeviceHead + "$o=& $p '/scan-devices';exit $LASTEXITCODE" + Tail;
+
+    /// <summary>Puts back the driver that a device had before its present one (Device Manager's Roll Back Driver), with Windows' own
+    /// DiRollbackDriver and no window. The call is made through a method that the script emits itself, because PowerShell has no command
+    /// for it and Add-Type would look through folders that the user may write to. Windows answers 259 (ERROR_NO_MORE_ITEMS) for a device
+    /// with no earlier driver, and then changes nothing; a restart that is needed is the exit code 3010.</summary>
+    /// <exception cref="ArgumentException">As for <see cref="SetDeviceEnabled"/>.</exception>
+    public static string RollBackDriver(string instanceId)
+    {
+        RequireInstanceId(instanceId);
+        return Strict + Decoder +
+               "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('w'),'Run').DefineDynamicModule('m').DefineType('T','Public');" +
+               "$f={param($l,$n,$r,$a)$b=$t.DefinePInvokeMethod($n,$l,'Public,Static,PinvokeImpl','Standard',$r,$a,'Winapi','Unicode');$b.SetImplementationFlags('PreserveSig')};" +
+               "$i=[IntPtr];$u=[uint32];$o=[bool];" +
+               "& $f 'kernel32.dll' 'GetLastError' ([int]) ([Type[]]@());" +
+               "& $f 'setupapi.dll' 'SetupDiCreateDeviceInfoList' $i ([Type[]]@($i,$i));" +
+               "& $f 'setupapi.dll' 'SetupDiOpenDeviceInfoW' $o ([Type[]]@($i,[string],$i,$u,$i));" +
+               "& $f 'newdev.dll' 'DiRollbackDriver' $o ([Type[]]@($i,$i,$i,$u,$i));" +
+               "$c=$t.CreateType();$m=[Runtime.InteropServices.Marshal];$z=$(if([IntPtr]::Size -eq 8){32}else{28});$g=$m::AllocHGlobal($z);$m::WriteInt32($g,0,$z);$q=$m::AllocHGlobal(4);$m::WriteInt32($q,0,0);" +
+               "$s=$c::SetupDiCreateDeviceInfoList([IntPtr]::Zero,[IntPtr]::Zero);" +
+               // the error is read at once with the real GetLastError: the one that .NET keeps for a call (SetLastError) was not kept for a method made like this
+               // a failure whose number was lost (0) must still end as a failure
+               "$k=$c::SetupDiOpenDeviceInfoW($s," + Data(instanceId) + ",[IntPtr]::Zero,0,$g);$e=$c::GetLastError();if(-not $e){$e=1};if(-not $k){exit $e};" +
+               "$k=$c::DiRollbackDriver($s,$g,[IntPtr]::Zero,1,$q);$e=$c::GetLastError();if(-not $e){$e=1};if(-not $k){exit $e};" +
+               "if($m::ReadInt32($q) -ne 0){exit 3010}" + Tail;
+    }
+
     /// <summary>The arguments for Windows PowerShell that run a script above.</summary>
     /// <exception cref="RightsTooBigException">The command line would be longer than <see cref="MaxCommandLine"/>.</exception>
     public static string CommandLine(string script)
@@ -167,6 +221,14 @@ public static class RightsScripts
         using (var deflate = new DeflateStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
             deflate.Write(Encoding.UTF8.GetBytes(value));
         return Convert.ToBase64String(packed.ToArray());
+    }
+
+    // pnputil takes the instance id as an argument: one that starts with / or - would be read as an option, and one that ends in a
+    // backslash and holds a space reaches it as another id (PowerShell 5.1 puts quotes round it, and the backslash then escapes the last one)
+    private static void RequireInstanceId(string id)
+    {
+        if (id.Length == 0 || id[0] is '/' or '-' || id[^1] == '\\' || id.Any(c => c == '"' || char.IsControl(c)))
+            throw new ArgumentException("The instance id could be read as an option of pnputil, or holds a character that its command line cannot carry.", nameof(id));
     }
 
     private static void RequireNameForSc(string name)
