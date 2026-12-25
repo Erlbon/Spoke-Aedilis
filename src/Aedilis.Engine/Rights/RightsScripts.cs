@@ -110,24 +110,26 @@ public static class RightsScripts
     /// appear, made fresh and granted to the asking user (<paramref name="userSid"/>) exactly as before; the finished file is copied
     /// into it (a move would keep the first folder's locked-down rights: Windows does not recompute them on a rename, only when a
     /// file is newly made) and the first folder, copy included, is then deleted. It is the Spoke itself, with its own ordinary
-    /// rights, that moves the copy out of the second folder and deletes that one afterwards. The first folder is refused outright if
-    /// it already exists, rather than resolving its path a second time to change its rights (which is how an earlier version of this
-    /// fix could itself have been redirected). Both folders are named from
+    /// rights, that moves the copy out of the second folder and deletes that one afterwards. Both folders are refused outright if
+    /// either already exists, rather than resolving a path a second time to change its rights (which is how an earlier version of
+    /// this fix could itself have been redirected) or trusting a folder's rights without having just set them: a pre-planted second
+    /// folder, left unchecked, would have let a same-user program steer the finished copy's own File.Copy into a folder of its own
+    /// choosing (a junction, say), even though the write itself stayed safe. Both folders are named from
     /// <paramref name="stagingId"/> (picked by the asking process) and Windows' own system directory, never from the caller-supplied
     /// path this script does not take.</summary>
     public static string CopyLog(string log, string query, string stagingId, string userSid) =>
         Head + "$l=" + Data(log) + ";$q=" + Data(query) + ";" +
         "$b=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp');" +
         "$u='Spoke-Aedilis-'+" + Data(stagingId) + ";$t=[IO.Path]::Combine($b,$u);$m=$t+'-w';" +
-        "if([IO.Directory]::Exists($m)){exit 5};" +
+        "$i=[IO.Directory];if($i::Exists($m) -or $i::Exists($t)){exit 5};" +
         "$h='D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)';" + StagingHelper +
-        "$c={param($p)try{[IO.Directory]::Delete($p,$true)}catch{}};" +
-        "$n=& $e $h;[IO.Directory]::CreateDirectory($m,$n);" +
+        "$c={param($p)try{$i::Delete($p,$true)}catch{}};" +
+        "$n=& $e $h;$i::CreateDirectory($m,$n);" +
         "try{" +
         "$p=[IO.Path]::Combine($m,'log.evtx');" +
         "[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog($l,'LogName',$q,$p);" +
         "$s=& $e ($h+'(A;OICI;FA;;;'+" + Data(userSid) + "+')');" +
-        "[IO.Directory]::CreateDirectory($t,$s);" +
+        "$i::CreateDirectory($t,$s);" +
         "[IO.File]::Copy($p,[IO.Path]::Combine($t,'log.evtx'))" +
         "}catch{& $c $t;throw}" +
         "finally{& $c $m}" + Tail;
@@ -164,17 +166,18 @@ public static class RightsScripts
     /// As <see cref="CopyLog"/>: the write itself happens in a folder only administrators and the system may even see; only once it
     /// has finished does a second folder appear, made fresh and granted to the asking user's own SID (<paramref name="userSid"/>),
     /// holding nothing but the finished copy. Both folders are named from <paramref name="stagingId"/> (picked by the asking process)
-    /// and Windows' own system directory; the first is refused outright if already there, rather than reusing whatever rights it was
+    /// and Windows' own system directory; both are refused outright if already there, rather than reusing whatever rights either was
     /// given by whoever made it first. It is the Spoke itself, with its own ordinary rights, that moves the copy out of the second
-    /// folder and deletes it afterwards. The write failing here (Windows will not write over the file, so a second try with the same
-    /// <paramref name="stagingId"/> fails here too) cleans up both folders.</summary>
+    /// folder and deletes it afterwards. A failure at either step — the write itself, or the copy out of it — cleans up both
+    /// folders; a second try with the same <paramref name="stagingId"/> is refused outright by the check above, not by Windows
+    /// declining to overwrite a file.</summary>
     public static string ListAllTasks(string stagingId, string userSid) =>
         TaskHead + "$b=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp');" +
         "$u='Spoke-Aedilis-'+" + Data(stagingId) + ";$z=[IO.Path]::Combine($b,$u);$m=$z+'-w';" +
-        "if([IO.Directory]::Exists($m)){exit 5};" +
+        "$l=[IO.Directory];if($l::Exists($m) -or $l::Exists($z)){exit 5};" +
         "$h='D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)';" + StagingHelper +
-        "$j={param($p)try{[IO.Directory]::Delete($p,$true)}catch{}};" +
-        "$n=& $e $h;[IO.Directory]::CreateDirectory($m,$n);" +
+        "$j={param($p)try{$l::Delete($p,$true)}catch{}};" +
+        "$n=& $e $h;$l::CreateDirectory($m,$n);" +
         "try{$p=[IO.Path]::Combine($m,'tasks.xml');$o=[IO.File]::Open($p,'CreateNew','Write');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
         "$q={param($x)try{[Xml.XmlConvert]::VerifyXmlChars([string]$x)}catch{''}};" +
         "$f={param($g)foreach($t in $g.GetTasks(1)){try{$i=$t.Definition;$a=$i.RegistrationInfo;$k=$i.Principal;" +
@@ -182,7 +185,7 @@ public static class RightsScripts
         "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',(& $q $x))};$w.WriteEndElement()}catch{}};" +
         "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close();" +
         "$y=& $e ($h+'(A;OICI;FA;;;'+" + Data(userSid) + "+')');" +
-        "[IO.Directory]::CreateDirectory($z,$y);" +
+        "$l::CreateDirectory($z,$y);" +
         "[IO.File]::Copy($p,[IO.Path]::Combine($z,'tasks.xml'))" +
         "}catch{& $j $z;throw}" +
         "finally{& $j $m}" + TaskTail;

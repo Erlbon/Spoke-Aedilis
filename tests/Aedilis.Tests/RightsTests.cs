@@ -317,7 +317,8 @@ public class RightsTests
             Assert.NotEmpty(copy);
             // XML's reader turns a line break into \n, so the two are compared as that
             Assert.All(ownTasks, t => Assert.Contains(copy, c => c.Path == t.Path && c.Xml == t.Xml.Replace("\r\n", "\n") && c.State == t.State));
-            Assert.NotEqual(0, RunPlain(script));   // it will not write over the file
+            Assert.False(Directory.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId + "-w")));
+            Assert.NotEqual(0, RunPlain(script));   // the handoff folder the first run left behind is refused outright on a retry
         }
         finally
         {
@@ -336,6 +337,28 @@ public class RightsTests
             var own = work.CreateSubdirectory("own");
             string stagingId = Ghost + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId + "-w"));
+            string script = Redirected(RightsScripts.ListAllTasks(stagingId, UserSid), own.FullName);
+            Assert.NotEqual(0, RunPlain(script));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "tasks.xml")));
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_copy_of_all_tasks_refuses_a_handoff_folder_that_is_already_there()
+    {
+        // the handoff folder must be refused exactly like the write-time one: CreateDirectory does nothing to an existing folder's
+        // rights, so a same-user program that pre-plants the handoff folder as a junction could have the elevated File.Copy follow
+        // it to a folder of its own choosing, even though the write itself was safe
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Ghost + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId));
             string script = Redirected(RightsScripts.ListAllTasks(stagingId, UserSid), own.FullName);
             Assert.NotEqual(0, RunPlain(script));
             Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "tasks.xml")));
@@ -375,6 +398,7 @@ public class RightsTests
             Assert.Equal(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
             string staging = Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId);
             Assert.True(File.Exists(Path.Combine(staging, "log.evtx")));
+            Assert.False(Directory.Exists(staging + "-w"));
             var rules = new DirectoryInfo(staging).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier));
             Assert.Contains(rules.Cast<FileSystemAccessRule>(), r => r.IdentityReference.Value == UserSid && r.AccessControlType == AccessControlType.Allow);
         }
@@ -395,6 +419,27 @@ public class RightsTests
             var own = work.CreateSubdirectory("own");
             string stagingId = Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId + "-w"));
+            string script = RightsScripts.CopyLog("Application", Query, stagingId, UserSid);
+            Assert.NotEqual(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
+            Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "log.evtx")));
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_copy_of_a_log_refuses_a_handoff_folder_that_is_already_there()
+    {
+        // same reasoning as ListAllTasks: a pre-planted handoff folder (a junction, say) would have the elevated File.Copy follow
+        // it, even though the write-time folder's own check already keeps the write itself safe
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string stagingId = Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId));
             string script = RightsScripts.CopyLog("Application", Query, stagingId, UserSid);
             Assert.NotEqual(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
             Assert.False(File.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId, "log.evtx")));
