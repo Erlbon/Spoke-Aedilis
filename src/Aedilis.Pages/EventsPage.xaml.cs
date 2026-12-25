@@ -256,8 +256,10 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
                     await Task.Run(() =>
                     {
                         EventExport.SaveEvtx(SourceOf(log), filter, temp);
-                        File.Delete(file);   // the Save box already asked to replace it
-                        File.Move(temp, file);
+                        // the Save box already asked to replace the old file, if any; File.Replace does that as one
+                        // step, so there is never a moment where neither the old nor the new file is at that path
+                        if (File.Exists(file)) File.Replace(temp, file, null);
+                        else File.Move(temp, file);
                     }, cts.Token);
                 }
                 finally
