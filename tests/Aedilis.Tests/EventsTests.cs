@@ -122,6 +122,18 @@ public class EventsTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     }
 
     [Fact]
+    public void CSV_guards_a_field_that_a_spreadsheet_would_read_as_a_formula()
+    {
+        var entry = new EventEntry(1, EventSeverity.Error, new DateTimeOffset(2026, 12, 24, 20, 41, 7, TimeSpan.Zero),
+            "=cmd|'/c calc'!A1", 7000, "System", "PC", "+SUM(A1:A2)", "<Event />");
+
+        Assert.Equal(
+            "Level,Time,Source,ID,Log,Computer,Message\r\n"
+            + "Error,2026-12-24 20:41:07,'=cmd|'/c calc'!A1,7000,System,PC,'+SUM(A1:A2)\r\n",
+            EventExport.ToCsv([entry]));
+    }
+
+    [Fact]
     public void The_catalogue_lists_the_System_log_with_its_event_count_and_the_Security_log_with_or_without_one()
     {
         var logs = EventCatalogue.ListWithEvents();
