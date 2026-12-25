@@ -168,8 +168,9 @@ public static class RightsScripts
     /// holding nothing but the finished copy. Both folders are named from <paramref name="stagingId"/> (picked by the asking process)
     /// and Windows' own system directory; both are refused outright if already there, rather than reusing whatever rights either was
     /// given by whoever made it first. It is the Spoke itself, with its own ordinary rights, that moves the copy out of the second
-    /// folder and deletes it afterwards. The write failing here (Windows will not write over the file, so a second try with the same
-    /// <paramref name="stagingId"/> fails here too) cleans up both folders.</summary>
+    /// folder and deletes it afterwards. A failure at either step — the write itself, or the copy out of it — cleans up both
+    /// folders; a second try with the same <paramref name="stagingId"/> is refused outright by the check above, not by Windows
+    /// declining to overwrite a file.</summary>
     public static string ListAllTasks(string stagingId, string userSid) =>
         TaskHead + "$b=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp');" +
         "$u='Spoke-Aedilis-'+" + Data(stagingId) + ";$z=[IO.Path]::Combine($b,$u);$m=$z+'-w';" +

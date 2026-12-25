@@ -317,7 +317,8 @@ public class RightsTests
             Assert.NotEmpty(copy);
             // XML's reader turns a line break into \n, so the two are compared as that
             Assert.All(ownTasks, t => Assert.Contains(copy, c => c.Path == t.Path && c.Xml == t.Xml.Replace("\r\n", "\n") && c.State == t.State));
-            Assert.NotEqual(0, RunPlain(script));   // it will not write over the file
+            Assert.False(Directory.Exists(Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId + "-w")));
+            Assert.NotEqual(0, RunPlain(script));   // the handoff folder the first run left behind is refused outright on a retry
         }
         finally
         {
@@ -397,6 +398,7 @@ public class RightsTests
             Assert.Equal(0, RunCopyOfApplicationLog(Redirected(script, own.FullName)));
             string staging = Path.Combine(own.FullName, "Spoke-Aedilis-" + stagingId);
             Assert.True(File.Exists(Path.Combine(staging, "log.evtx")));
+            Assert.False(Directory.Exists(staging + "-w"));
             var rules = new DirectoryInfo(staging).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier));
             Assert.Contains(rules.Cast<FileSystemAccessRule>(), r => r.IdentityReference.Value == UserSid && r.AccessControlType == AccessControlType.Allow);
         }
