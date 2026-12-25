@@ -17,9 +17,10 @@ namespace Aedilis.Engine.Rights;
 public static class RightsScripts
 {
     /// <summary>Longest command line Spoke-Aedilis hands to Windows. Windows 11 (build 26200) started a program with rights from a
-    /// line of 2000, 8000 and 32000 characters; older Windows was not tried, so the Spoke stays at 2000. A change that needs more
-    /// is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
-    public const int MaxCommandLine = 2000;
+    /// line of 2000, 8000 and 32000 characters; older Windows was not tried at 8000 or 32000. Raised from 2000 to 8000 so the
+    /// junction checks in <see cref="CopyLog"/> and <see cref="ListAllTasks"/> fit (owner's decision, 25 Dec 2026). A change that
+    /// needs more than 8000 is refused with <see cref="RightsTooBigException"/> and left to Windows' own tool.</summary>
+    public const int MaxCommandLine = 8000;
 
     // no command that PowerShell loads from a module (Add-Type was one): it looks through the PATH and the user's own module folders,
     // where a user can plant a program or a module of that name
@@ -114,9 +115,12 @@ public static class RightsScripts
     /// either already exists, rather than resolving a path a second time to change its rights (which is how an earlier version of
     /// this fix could itself have been redirected) or trusting a folder's rights without having just set them: a pre-planted second
     /// folder, left unchecked, would have let a same-user program steer the finished copy's own File.Copy into a folder of its own
-    /// choosing (a junction, say), even though the write itself stayed safe. Both folders are named from
-    /// <paramref name="stagingId"/> (picked by the asking process) and Windows' own system directory, never from the caller-supplied
-    /// path this script does not take.</summary>
+    /// choosing (a junction, say), even though the write itself stayed safe. The early exists-check alone only catches a folder
+    /// planted before the script starts; each folder is checked again, for a reparse point specifically, the moment it is made —
+    /// right before the export touches the first one and right before the copy touches the second — so a folder swapped in during
+    /// the run, however that window is reached, is refused the same way. Both folders are named from <paramref name="stagingId"/>
+    /// (picked by the asking process) and Windows' own system directory, never from the caller-supplied path this script does not
+    /// take.</summary>
     public static string CopyLog(string log, string query, string stagingId, string userSid) =>
         Head + "$l=" + Data(log) + ";$q=" + Data(query) + ";" +
         "$b=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp');" +
@@ -124,12 +128,13 @@ public static class RightsScripts
         "$i=[IO.Directory];if($i::Exists($m) -or $i::Exists($t)){exit 5};" +
         "$h='D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)';" + StagingHelper +
         "$c={param($p)try{$i::Delete($p,$true)}catch{}};" +
-        "$n=& $e $h;$i::CreateDirectory($m,$n);" +
+        "$k={param($x,$y)$i::CreateDirectory($x,$y);if([IO.File]::GetAttributes($x) -band 1024){throw}};" +
+        "$n=& $e $h;& $k $m $n;" +
         "try{" +
         "$p=[IO.Path]::Combine($m,'log.evtx');" +
         "[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog($l,'LogName',$q,$p);" +
         "$s=& $e ($h+'(A;OICI;FA;;;'+" + Data(userSid) + "+')');" +
-        "$i::CreateDirectory($t,$s);" +
+        "& $k $t $s;" +
         "[IO.File]::Copy($p,[IO.Path]::Combine($t,'log.evtx'))" +
         "}catch{& $c $t;throw}" +
         "finally{& $c $m}" + Tail;
@@ -167,7 +172,9 @@ public static class RightsScripts
     /// has finished does a second folder appear, made fresh and granted to the asking user's own SID (<paramref name="userSid"/>),
     /// holding nothing but the finished copy. Both folders are named from <paramref name="stagingId"/> (picked by the asking process)
     /// and Windows' own system directory; both are refused outright if already there, rather than reusing whatever rights either was
-    /// given by whoever made it first. It is the Spoke itself, with its own ordinary rights, that moves the copy out of the second
+    /// given by whoever made it first — and each is checked again, for a reparse point specifically, the moment it is made, so a
+    /// folder swapped in during the run is refused the same way a folder planted before the script starts already was. It is the
+    /// Spoke itself, with its own ordinary rights, that moves the copy out of the second
     /// folder and deletes it afterwards. A failure at either step — the write itself, or the copy out of it — cleans up both
     /// folders; a second try with the same <paramref name="stagingId"/> is refused outright by the check above, not by Windows
     /// declining to overwrite a file.</summary>
@@ -177,15 +184,17 @@ public static class RightsScripts
         "$l=[IO.Directory];if($l::Exists($m) -or $l::Exists($z)){exit 5};" +
         "$h='D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)';" + StagingHelper +
         "$j={param($p)try{$l::Delete($p,$true)}catch{}};" +
-        "$n=& $e $h;$l::CreateDirectory($m,$n);" +
-        "try{$p=[IO.Path]::Combine($m,'tasks.xml');$o=[IO.File]::Open($p,'CreateNew','Write');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
+        "$k={param($x,$y)$l::CreateDirectory($x,$y);if([IO.File]::GetAttributes($x) -band 1024){throw}};" +
+        "$n=& $e $h;& $k $m $n;" +
+        "try{" +
+        "$p=[IO.Path]::Combine($m,'tasks.xml');$o=[IO.File]::Open($p,'CreateNew','Write');$w=[Xml.XmlWriter]::Create($o);$w.WriteStartElement('Tasks');" +
         "$q={param($x)try{[Xml.XmlConvert]::VerifyXmlChars([string]$x)}catch{''}};" +
         "$f={param($g)foreach($t in $g.GetTasks(1)){try{$i=$t.Definition;$a=$i.RegistrationInfo;$k=$i.Principal;" +
         "$v=@($t.Path,[int]$t.State,$t.LastRunTime.ToString('o'),$t.LastTaskResult,$t.NextRunTime.ToString('o'),$a.Description,$a.Author,$(if($k.UserId){$k.UserId}else{$k.GroupId}),$k.RunLevel,$t.Xml);" +
         "$w.WriteStartElement('T');foreach($x in $v){$w.WriteElementString('v',(& $q $x))};$w.WriteEndElement()}catch{}};" +
         "foreach($c in $g.GetFolders(0)){& $f $c}};& $f $s.GetFolder($r);$w.WriteEndElement();$w.Close();$o.Close();" +
         "$y=& $e ($h+'(A;OICI;FA;;;'+" + Data(userSid) + "+')');" +
-        "$l::CreateDirectory($z,$y);" +
+        "& $k $z $y;" +
         "[IO.File]::Copy($p,[IO.Path]::Combine($z,'tasks.xml'))" +
         "}catch{& $j $z;throw}" +
         "finally{& $j $m}" + TaskTail;

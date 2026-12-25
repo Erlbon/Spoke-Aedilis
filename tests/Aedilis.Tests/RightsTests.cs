@@ -123,7 +123,7 @@ public class RightsTests
     [Fact]
     public void A_chain_that_is_too_long_for_one_question_is_refused_not_cut()
     {
-        string[] many = Enumerable.Range(0, 60).Select(i => "A service with a long name number " + i).ToArray();
+        string[] many = Enumerable.Range(0, 250).Select(i => "A service with a long name number " + i).ToArray();
         Assert.Throws<RightsTooBigException>(() => RightsScripts.CommandLine(RightsScripts.Stop(many)));
         string[] usual = Enumerable.Range(0, 8).Select(i => "Service name number " + i).ToArray();
         Assert.True(RightsScripts.CommandLine(RightsScripts.Restart(usual)).Length <= RightsScripts.MaxCommandLine);
@@ -376,9 +376,23 @@ public class RightsTests
         // administrators and the system; the clause that adds the asking user's own SID is appended only afterwards, to make
         // the SECOND (handoff) folder's security descriptor, once the write has already finished
         string script = RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), UserSid);
-        int rawMade = script.IndexOf("CreateDirectory($m,$n)", StringComparison.Ordinal);
+        int rawMade = script.IndexOf("& $k $m $n", StringComparison.Ordinal);
         int perUserAce = script.IndexOf("+'(A;OICI;FA;;;'", StringComparison.Ordinal);
         Assert.True(rawMade > 0 && perUserAce > rawMade);
+    }
+
+    [Fact]
+    public void The_copy_of_all_tasks_checks_both_staging_folders_for_a_planted_junction_the_moment_each_is_made()
+    {
+        // same reasoning as CopyLog: the handoff folder here is only made after the WHOLE task enumeration has run, well after the
+        // early exists-check could have seen anything planted since - the shared closure that makes each folder also refuses to go
+        // on if what is there, the instant it is made, is a reparse point
+        string script = RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), UserSid);
+        int closure = script.IndexOf("$k={param($x,$y)", StringComparison.Ordinal);
+        int check = script.IndexOf("-band 1024", StringComparison.Ordinal);
+        int madeM = script.IndexOf("& $k $m $n", StringComparison.Ordinal);
+        int madeZ = script.IndexOf("& $k $z $y", StringComparison.Ordinal);
+        Assert.True(closure > 0 && check > closure && madeM > check && madeZ > madeM);
     }
 
     [Fact]
@@ -456,9 +470,24 @@ public class RightsTests
         // the export happens in a folder administrators and the system alone may see; the clause that adds the asking user's own
         // SID is appended only afterwards, to make the SECOND (handoff) folder's security descriptor, once the export has finished
         string script = RightsScripts.CopyLog("Application", Query, Guid.NewGuid().ToString("N"), UserSid);
-        int rawMade = script.IndexOf("CreateDirectory($m,$n)", StringComparison.Ordinal);
+        int rawMade = script.IndexOf("& $k $m $n", StringComparison.Ordinal);
         int perUserAce = script.IndexOf("+'(A;OICI;FA;;;'", StringComparison.Ordinal);
         Assert.True(rawMade > 0 && perUserAce > rawMade);
+    }
+
+    [Fact]
+    public void The_copy_of_a_log_checks_both_staging_folders_for_a_planted_junction_the_moment_each_is_made()
+    {
+        // CreateDirectory does nothing to a folder (or junction) that is already there by the time this script reaches it, and the
+        // handoff folder in particular is only made well after the export has started - long after the early exists-check above has
+        // already run and can no longer see anything planted since. The shared closure that makes each folder also refuses to go on
+        // if what is there, the instant it is made, is a reparse point - for the write-time folder and the handoff folder alike
+        string script = RightsScripts.CopyLog("Application", Query, Guid.NewGuid().ToString("N"), UserSid);
+        int closure = script.IndexOf("$k={param($x,$y)", StringComparison.Ordinal);
+        int check = script.IndexOf("-band 1024", StringComparison.Ordinal);
+        int madeM = script.IndexOf("& $k $m $n", StringComparison.Ordinal);
+        int madeT = script.IndexOf("& $k $t $s", StringComparison.Ordinal);
+        Assert.True(closure > 0 && check > closure && madeM > check && madeT > madeM);
     }
 
     [Fact]
@@ -591,7 +620,7 @@ public class RightsTests
 
         var noise = new Random(7);
         byte[] Noise() { var b = new byte[40]; noise.NextBytes(b); return b; }
-        var big = Enumerable.Range(0, 80).Select(i => (RegOp)new SetValue(@"HKEY_CURRENT_USER\Software\Contoso", new RegValue("v" + i, RegValue.Binary, Noise()))).ToArray();
+        var big = Enumerable.Range(0, 320).Select(i => (RegOp)new SetValue(@"HKEY_CURRENT_USER\Software\Contoso", new RegValue("v" + i, RegValue.Binary, Noise()))).ToArray();
         Assert.Throws<RightsTooBigException>(() => RightsScripts.CommandLine(RegistryScript(big)));
     }
 
