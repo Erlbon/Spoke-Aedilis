@@ -346,6 +346,26 @@ public class RightsTests
     }
 
     [Fact]
+    public void A_copy_of_all_tasks_that_fails_halfway_leaves_no_folder_behind()
+    {
+        // only an administrator could remove it afterwards: the user has no rights on a file that was never handed over
+        const string read = "& $f $s.GetFolder($r);";
+        var work = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            var own = work.CreateSubdirectory("own");
+            string script = Redirected(RightsScripts.ListAllTasks(Ghost + Guid.NewGuid().ToString("N"), UserSid), own.FullName);
+            Assert.Contains(read, script);
+            Assert.NotEqual(0, RunPlain(script.Replace(read, "throw;")));
+            Assert.Empty(own.GetFileSystemInfos());
+        }
+        finally
+        {
+            work.Delete(true);
+        }
+    }
+
+    [Fact]
     public void Each_copy_is_made_in_a_folder_that_Administrators_own_and_the_asking_user_cannot_write_in()
     {
         // the test run takes the owner out (without rights it cannot be set), so the text is what holds it

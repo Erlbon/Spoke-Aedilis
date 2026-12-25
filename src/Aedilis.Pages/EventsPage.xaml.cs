@@ -110,7 +110,7 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     /// folder: named the same way <see cref="RightsScripts.CopyLog"/> names it, straight under Windows' own system folder.</summary>
     public static string StagingFolder(string stagingId) => Path.Combine(StagingParent, "Spoke-Aedilis-" + stagingId);
 
-    /// <summary>Windows' own system folder; a test names one of its own, because no program without rights can write there.</summary>
+    /// <summary>Windows' own system folder; a test names one of its own, because no program without rights can create anything in that one.</summary>
     public static string StagingParent { get; set; } = Path.GetDirectoryName(Environment.SystemDirectory)!;
 
     /// <summary>Deletes the copies of logs that an earlier run left behind because it was ended by force.</summary>
@@ -130,8 +130,8 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     /// <summary>Deletes the staging folders (<see cref="StagingFolder"/>, shared by <see cref="RightsScripts.CopyLog"/> and
     /// <see cref="RightsScripts.ListAllTasks"/>) that an earlier run left behind under Windows' own system folder because it was
     /// ended by force before it could move its file out and delete its own folder. Nothing else cleans these up the way Windows
-    /// cleans its own Temp folder, and the asking user's own rights on a folder it once asked for (look inside it, delete it) are
-    /// enough to remove it here.</summary>
+    /// cleans its own Temp folder. The asking user's own rights are enough for a folder that is empty or whose file was handed over;
+    /// one whose script was ended before that stays for an administrator to remove.</summary>
     public static void DeleteLeftoverStagingFolders()
     {
         try

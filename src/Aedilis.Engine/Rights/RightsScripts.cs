@@ -70,7 +70,8 @@ public static class RightsScripts
         "[IO.File]::SetAccessControl($p,$n)";
 
     // a failure once the folder exists: the script deletes it itself, while it still holds an administrator's own rights to do so
-    private const string DropFolder = "}catch{try{[IO.Directory]::Delete($m,$true)}catch{};throw}";
+    // $o is the all-tasks copy's open file, which would keep the folder from being deleted; CopyLog has none
+    private const string DropFolder = "}catch{try{$o.Close()}catch{};try{[IO.Directory]::Delete($m,$true)}catch{};throw}";
 
     // the task whose path was given, found from the root folder
     private const string FindTask = "$t=$s.GetFolder($r).GetTask(";
@@ -120,13 +121,13 @@ public static class RightsScripts
     }
 
     /// <summary>Copies the events of a log that match a query into a new .evtx file. The folder the export happens in is made straight
-    /// under Windows' own system folder, not its Temp folder: nothing but an administrator may create anything there at all, so no
-    /// same-user program can plant a folder of its own first, however it tries. The folder's owner is Administrators and its rights
+    /// under Windows' own system folder, not its Temp folder: in that root folder itself only an administrator may create anything, so
+    /// no same-user program can plant a folder of its own first. The folder's owner is Administrators and its rights
     /// name only administrators, the system, and the asking user (<paramref name="userSid"/>) — and that user's own share of the
     /// rights lets them look inside the folder and delete it, nothing more: they cannot write into it, replace it, or put anything
     /// beside the file while the export is under way. Only once the export has finished are rights given on the finished file itself
     /// (never the folder, so nothing else that might be in the folder is touched); that is the one single step that hands anything
-    /// over, and nothing before it can shorten the wait. The folder is refused outright if it already exists, rather than trusting
+    /// over. The folder is refused outright if it already exists, rather than trusting
     /// whatever rights it was given by whoever made it first, and is named from <paramref name="stagingId"/> (picked by the asking
     /// process) and Windows' own system directory, never from the caller-supplied path this script does not take. A failure once the
     /// folder exists has the script delete it itself, while it still holds an administrator's own rights to do so; it is the Spoke

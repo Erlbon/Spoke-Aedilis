@@ -580,9 +580,11 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Directory.CreateDirectory(Path.Combine(parent, "Spoke-Aedilis-left-behind"));
         File.WriteAllText(Path.Combine(parent, "Spoke-Aedilis-left-behind", "log.evtx"), "x");
         Directory.CreateDirectory(Path.Combine(parent, "Somebody-else"));
+        string before = EventsPage.StagingParent;
         EventsPage.StagingParent = parent;
 
         EventsPage.DeleteLeftoverStagingFolders();
+        EventsPage.StagingParent = before;
 
         Assert.Equal(new[] { "Somebody-else" }, Directory.EnumerateDirectories(parent).Select(Path.GetFileName));
         Directory.Delete(parent, true);
