@@ -247,7 +247,7 @@ public class RightsTests
     }
 
     [Fact]
-    public void The_copy_of_a_log_is_a_new_file_and_no_rights_are_changed_on_any_file_that_exists()
+    public void The_copy_of_a_log_is_a_new_file_with_the_folder_s_rights_and_the_script_sets_none()
     {
         // Windows gives an exported file rights for administrators only (found in a VM, 25 Dec 2026), so the log is exported where only
         // administrators can write and copied out: the copy gets the rights of the folder it lands in
@@ -382,7 +382,7 @@ public class RightsTests
     private static string Redirected(string script, string folder)
     {
         Assert.Contains(OwnFolderIn, script);
-        Assert.Contains(";;;BA)", script);
+        Assert.Contains("('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')", script);   // nothing inherited, nobody else listed
         return script.Replace(OwnFolderIn, "'" + folder.Replace("'", "''") + "'")
             .Replace(";;;BA)", ";;;" + WindowsIdentity.GetCurrent().User!.Value + ")");
     }
