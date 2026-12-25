@@ -45,7 +45,7 @@ public enum Phrase
     // tasks: make, edit, import
     NewTask, EditTask, ImportTask, FormProgram, FormArguments, FormStartIn, AccountMe, AccountSystem, WhenDaily, WhenWeekly, WhenBoot, WhenNone,
     FormTime, FormDays, CreateTask, SaveChanges, CreateTaskQuestion, SaveTaskQuestion, ImportTaskQuestion, AsYou, AsSystem,
-    TaskCreatedDone, TaskSavedDone, TaskImportedDone, RefreshToSee, ProblemName, ProblemFolder, ProblemProgram, ProblemDays, ProblemTime,
+    TaskCreatedDone, TaskSavedDone, TaskImportedDone, RefreshToSee, ProblemName, ProblemFolder, ProblemProgram, ProblemCharacters, ProblemDays, ProblemTime,
     RefusedTaskExists, TaskTooBig, CannotEditMicrosoft, CannotEditShape, CannotEditTrigger, CannotEditAccount,
     ImportCouldNotRead, ImportNotTask, ImportAccount, ImportTaskTitle,
     // devices
@@ -343,6 +343,8 @@ public static class Texts
         [Phrase.ProblemFolder] = ("The folder is not a good path. Start it with a backslash; each part follows the rules for names.",
                                   "Mappen er ikke en gyldig sti. Start den med omvendt skråstrek; hver del følger reglene for navn."),
         [Phrase.ProblemProgram] = ("Say which program to run.", "Si hvilket program som skal kjøres."),
+        [Phrase.ProblemCharacters] = ("The program, the arguments and the start folder cannot hold control characters.",
+                                      "Programmet, argumentene og startmappen kan ikke inneholde kontrolltegn."),
         [Phrase.ProblemDays] = ("Pick at least one day.", "Velg minst én dag."),
         [Phrase.ProblemTime] = ("Write the time as hours and minutes, for example 09:30.", "Skriv klokkeslettet som timer og minutter, for eksempel 09:30."),
         [Phrase.RefusedTaskExists] = ("There is a task called {0} already. Pick another name: this never writes over a task.",

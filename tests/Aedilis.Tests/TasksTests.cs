@@ -485,6 +485,26 @@ public class TasksTests
     }
 
     [Fact]
+    public void A_weekly_task_as_Windows_writes_it_fits_the_form_and_keeps_its_time_to_the_second()
+    {
+        // Windows writes a weekly task back with WeeksInterval before DaysOfWeek, and its own wizard puts seconds in the time
+        const string windows = """
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Triggers><CalendarTrigger><StartBoundary>2026-11-17T09:10:18</StartBoundary>
+                <ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Monday /><Friday /></DaysOfWeek></ScheduleByWeek></CalendarTrigger></Triggers>
+              <Principals><Principal id="Author"><UserId>S-1-5-21-1-2-3-1001</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>
+              <Actions Context="Author"><Exec><Command>C:\Tools\run.exe</Command></Exec></Actions>
+            </Task>
+            """;
+
+        var (fit, form) = TaskXml.Read(EntryOf(windows), Me);
+
+        Assert.Equal(TaskFit.Fits, fit);
+        Assert.Equal(new TimeOnly(9, 10, 18), form!.At);
+        Assert.Contains("<StartBoundary>2026-11-17T09:10:18</StartBoundary>", TaskXml.Edit(windows, form, new DateTime(2027, 1, 1)));
+    }
+
+    [Fact]
     public void Editing_changes_the_program_and_the_trigger_and_nothing_else()
     {
         var document = XDocument.Parse(TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25)));
@@ -562,6 +582,11 @@ public class TasksTests
         PageActions.Click(form.SaveButton);   // no day picked
         Assert.Equal("Pick at least one day.", c.Page.Status.Text);
         Assert.False(c.Page.AskStrip.IsOpen);
+
+        form.ArgumentsBox.Text = "/quiet\u0001";   // XML cannot hold it: said, not an exception that ends the program
+        PageActions.Click(form.SaveButton);
+        Assert.Contains("control characters", c.Page.Status.Text);
+        form.ArgumentsBox.Text = "/quiet";
 
         form.Day(DayOfWeek.Monday).IsChecked = true;
         PageActions.Click(form.SaveButton);
@@ -662,6 +687,16 @@ public class TasksTests
         File.WriteAllText(file, TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25)).Replace(@"PC\me", @"PC\other"));
         PageActions.Click(c.Page.ImportButton);
         Assert.Contains("another account", c.Page.AskStrip.Text);
+        Assert.Single(c.Scripts);
+
+        string mine = TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25));
+        File.WriteAllText(file, mine.Replace("<StartBoundary>2026-12-25T04:30:00", "<StartBoundary>half past four"));   // XML, but not a task Windows would take
+        PageActions.Click(c.Page.ImportButton);
+        Assert.Contains("not a task file", c.Page.Status.Text);
+
+        File.WriteAllText(file, mine.Replace("LeastPrivilege", "HighestAvailable"));   // "as you" alone would hide that it never asks again
+        PageActions.Click(c.Page.ImportButton);
+        Assert.Contains("as you, with highest rights", c.Page.AskStrip.Text);
         Assert.Single(c.Scripts);
     });
 

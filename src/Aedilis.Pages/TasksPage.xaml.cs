@@ -274,6 +274,7 @@ public partial class TasksPage : UserControl, IToolPage
     {
         bool picked = Picked != null, plain = !Form.IsOpen;
         Strip.Hide();
+        AskStrip.Hide();
         PickHint.Visibility = !picked && plain ? Visibility.Visible : Visibility.Collapsed;
         Details.Visibility = picked && plain ? Visibility.Visible : Visibility.Collapsed;
         Actions.Visibility = picked && plain ? Visibility.Visible : Visibility.Collapsed;
@@ -306,7 +307,9 @@ public partial class TasksPage : UserControl, IToolPage
         EnableButton.IsEnabled = idle && t!.State == TaskRunState.Disabled;
         DeleteButton.IsEnabled = idle;
         EditButton.IsEnabled = idle;
-        NewButton.IsEnabled = ImportButton.IsEnabled = Form.SaveButton.IsEnabled = ShowAllButton.IsEnabled = !_loading && !_busy;
+        bool free = !_loading && !_busy;
+        NewButton.IsEnabled = ImportButton.IsEnabled = free && !Form.IsOpen;   // a form that is open is finished or cancelled first: another task closing it would lose what was typed
+        Form.SaveButton.IsEnabled = ShowAllButton.IsEnabled = free;
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -394,7 +397,6 @@ public partial class TasksPage : UserControl, IToolPage
     private void OpenForm(TaskForm? form, TaskEntry? editing)
     {
         _editing = editing;
-        AskStrip.Hide();
         Form.Open(form, editing != null);
         ShowDetails();
     }
@@ -494,13 +496,23 @@ public partial class TasksPage : UserControl, IToolPage
             AskStrip.Show(Texts.Say(Phrase.TaskTooBig, name), OpenToolButtonFor(), new StripButton(Texts.Say(Phrase.Close), false, null));
             return;
         }
-        var actions = TaskDefinition.Actions(document, id => id);
-        var triggers = TaskDefinition.Triggers(document);
+        string what, when;
+        try
+        {
+            var actions = TaskDefinition.Actions(document, id => id);
+            var triggers = TaskDefinition.Triggers(document);
+            what = actions.Count == 0 ? Texts.Say(Phrase.None) : string.Join("; ", actions.Select(TaskWords.Action));
+            when = triggers.Count == 0 ? Texts.Say(Phrase.WhenNone) : string.Join("; ", triggers.Select(TaskWords.Trigger));
+        }
+        catch (Exception e) when (e is FormatException or ArgumentException or OverflowException or XmlException)   // a file that is XML but not a task Windows would take
+        {
+            Status.End(Texts.Say(Phrase.ImportNotTask, name, e.Message));
+            return;
+        }
+        string who = Texts.Say(account.Logon == 5 ? Phrase.AsSystem : Phrase.AsYou);
+        if (account.Logon != 5 && TaskXml.HighestRights(document)) who = Texts.Say(Phrase.WithHighestRights, who);
         AskStrip.Show(
-            Texts.Say(question, path,
-                actions.Count == 0 ? Texts.Say(Phrase.None) : string.Join("; ", actions.Select(TaskWords.Action)),
-                Texts.Say(account.Logon == 5 ? Phrase.AsSystem : Phrase.AsYou),
-                triggers.Count == 0 ? Texts.Say(Phrase.WhenNone) : string.Join("; ", triggers.Select(TaskWords.Trigger))),
+            Texts.Say(question, path, what, who, when),
             new StripButton(button, true, () => RegisterAsync(name, script, Texts.Say(done, path))), Cancel);
     }
 

@@ -97,6 +97,10 @@ public static class TaskXml
         return null;
     }
 
+    /// <summary>The task asks for the highest rights of its account every time it starts, with no question to the user.</summary>
+    public static bool HighestRights(XDocument task) =>
+        task.Root!.Element(Ns + "Principals")?.Element(Ns + "Principal")?.Element(Ns + "RunLevel")?.Value.Trim() == "HighestAvailable";
+
     private static XElement E(string name, string value) => new(Ns + name, value);
 
     private static XElement Exec(TaskForm f) => new(Ns + "Exec",
@@ -112,8 +116,9 @@ public static class TaskXml
         return f.When switch
         {
             FormTrigger.Daily => new XElement(Ns + "CalendarTrigger", start, new XElement(Ns + "ScheduleByDay", E("DaysInterval", "1"))),
+            // the order in which Windows writes a task back (the schema allows both): SameTrigger compares the text of a task Windows holds
             FormTrigger.Weekly => new XElement(Ns + "CalendarTrigger", start, new XElement(Ns + "ScheduleByWeek",
-                new XElement(Ns + "DaysOfWeek", f.Days.Order().Select(d => new XElement(Ns + d.ToString()))), E("WeeksInterval", "1"))),
+                E("WeeksInterval", "1"), new XElement(Ns + "DaysOfWeek", f.Days.Order().Select(d => new XElement(Ns + d.ToString()))))),
             FormTrigger.Logon => new XElement(Ns + "LogonTrigger"),
             FormTrigger.Boot => new XElement(Ns + "BootTrigger"),
             _ => null,

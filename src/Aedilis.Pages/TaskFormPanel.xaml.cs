@@ -54,7 +54,7 @@ public partial class TaskFormPanel : UserControl
         NameBox.IsEnabled = FolderBox.IsEnabled = AccountBox.IsEnabled = !editing;
         AccountBox.SelectedIndex = form.AsSystem ? 1 : 0;
         WhenBox.SelectedIndex = Array.IndexOf(Whens, form.When);
-        TimeBox.Text = form.At.ToString("HH:mm", CultureInfo.InvariantCulture);
+        TimeBox.Text = form.At.ToString(form.At.Second == 0 ? "HH:mm" : "HH:mm:ss", CultureInfo.InvariantCulture);   // Windows' own wizard writes seconds: saving must not drop them
         for (int i = 0; i < 7; i++) _days[i].IsChecked = form.Days.Contains((DayOfWeek)i);
         SaveText.Text = Texts.Say(editing ? Phrase.SaveChanges : Phrase.CreateTask);
         AutomationProperties.SetName(SaveButton, SaveText.Text);
@@ -72,7 +72,7 @@ public partial class TaskFormPanel : UserControl
         var when = Whens[Math.Max(WhenBox.SelectedIndex, 0)];
         var at = new TimeOnly(0, 0);
         bool timed = when is FormTrigger.Daily or FormTrigger.Weekly;
-        if (timed && !TimeOnly.TryParseExact(TimeBox.Text.Trim(), ["H:mm", "HH:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out at))
+        if (timed && !TimeOnly.TryParseExact(TimeBox.Text.Trim(), ["H:mm", "HH:mm", "H:mm:ss", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out at))
             return Texts.Say(Phrase.ProblemTime);
         string folder = FolderBox.Text.Trim();
         var days = Enumerable.Range(0, 7).Where(i => _days[i].IsChecked == true).Select(i => (DayOfWeek)i).ToList();
@@ -83,6 +83,7 @@ public partial class TaskFormPanel : UserControl
             FormProblem.Name => Phrase.ProblemName,
             FormProblem.Folder => Phrase.ProblemFolder,
             FormProblem.Program => Phrase.ProblemProgram,
+            FormProblem.Characters => Phrase.ProblemCharacters,
             FormProblem.Days => Phrase.ProblemDays,
             _ => (Phrase?)null,
         };

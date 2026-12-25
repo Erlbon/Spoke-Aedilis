@@ -60,7 +60,7 @@ public static class TaskDefinition
         if (e.Element(Ns + "ScheduleByWeek") is { } week) return new TaskTrigger(TriggerKind.Weekly) { Every = Number(week, "WeeksInterval"), Days = DaysIn(week) };
         if (e.Element(Ns + "ScheduleByMonth") is { } month)
             return new TaskTrigger(TriggerKind.MonthlyByDay) { InMonth = Values(month, "DaysOfMonth"), Months = MonthsIn(month) };
-        var byWeek = e.Element(Ns + "ScheduleByMonthDayOfWeek")!;
+        var byWeek = e.Element(Ns + "ScheduleByMonthDayOfWeek") ?? throw new XmlException("A CalendarTrigger holds no schedule.");
         return new TaskTrigger(TriggerKind.MonthlyByWeek) { InMonth = Values(byWeek, "Weeks"), Days = DaysIn(byWeek), Months = MonthsIn(byWeek) };
     }
 

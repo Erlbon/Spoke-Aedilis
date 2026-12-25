@@ -13,7 +13,7 @@ public sealed record TaskUser(string Name, string Sid)
     }
 }
 
-public enum FormProblem { None, Name, Folder, Program, Days }
+public enum FormProblem { None, Name, Folder, Program, Characters, Days }
 
 /// <summary>Everything the form asks for. A task that the form made is exactly this, so a task of that shape can be put back in the form.</summary>
 public sealed record TaskForm(
@@ -30,8 +30,12 @@ public sealed record TaskForm(
         if (!GoodName(Name)) return FormProblem.Name;
         if (!Folder.StartsWith('\\') || (Folder != "\\" && !Folder[1..].Split('\\').All(GoodName))) return FormProblem.Folder;
         if (Program.Trim().Length == 0) return FormProblem.Program;
+        if (!XmlText(Program) || !XmlText(Arguments) || !XmlText(StartIn)) return FormProblem.Characters;
         return When == FormTrigger.Weekly && Days.Count == 0 ? FormProblem.Days : FormProblem.None;
     }
+
+    // the task's XML cannot hold a control character other than tab and line breaks, so such text would end the program when the XML is written
+    private static bool XmlText(string text) => text.All(c => !char.IsControl(c) || c is '\t' or '\r' or '\n') && !text.Contains('\uFFFE') && !text.Contains('\uFFFF');
 
     private static bool GoodName(string name) =>
         name.Length > 0 && name == name.Trim() && name.IndexOfAny(Forbidden.ToCharArray()) < 0 && !name.Any(char.IsControl) && name is not ("." or "..");
