@@ -1,6 +1,9 @@
 using System.Globalization;
 using System.IO;
 using System.Security;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
 using Microsoft.Win32;
 
 namespace Aedilis.Engine.RegistryData;
@@ -43,9 +46,101 @@ public interface IRegistryView
 }
 
 /// <summary>Reads the registry through <see cref="RegistryKey"/> with read access only. It needs no administrator rights and can change nothing.</summary>
-public sealed class RegistryReader : IRegistryView
+public sealed class RegistryReader : IRegistryExact
 {
     private const int MostBytesShown = 4096;
+
+    public KeyPermissions? PermissionsOf(string path)
+    {
+        try
+        {
+            using var key = Open(path);
+            if (key == null) return null;
+            var security = key.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
+            string Name(IdentityReference id)
+            {
+                try { return id.Translate(typeof(NTAccount)).Value; }
+                catch (SystemException) { return id.Value; }   // no account of that name, or a domain that does not answer
+            }
+            var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>()
+                .Select(r => new PermissionRule(Name(r.IdentityReference), r.AccessControlType == AccessControlType.Allow, r.RegistryRights.ToString(), r.IsInherited)).ToList();
+            return new KeyPermissions(security.GetOwner(typeof(SecurityIdentifier)) is { } owner ? Name(owner) : "", rules);
+        }
+        catch (SystemException)
+        {
+            return null;
+        }
+    }
+
+    public bool KeyExists(string path)
+    {
+        try
+        {
+            using var key = Open(path);
+            return key != null;
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return true;   // it is there, closed to this program
+        }
+        catch (ArgumentException)
+        {
+            return false;   // a name Windows takes for no key (too long)
+        }
+    }
+
+    public bool Readable(string path)
+    {
+        try
+        {
+            using var key = Open(path);
+            return true;
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (Exception e) when (e is IOException or ArgumentException)
+        {
+            return true;   // not there
+        }
+    }
+
+    public IReadOnlyList<RegValue> ValuesOf(string path)
+    {
+        try
+        {
+            using var key = Open(path);
+            return key?.GetValueNames().Select(name => Exact(key, name)).ToList() ?? [];
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return [];
+        }
+    }
+
+    public IReadOnlyList<string> SubKeys(string path) => Children(path).Select(c => c.Name).ToList();
+
+    private static RegValue Exact(RegistryKey key, string name)
+    {
+        object? value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        uint type = key.GetValueKind(name) switch
+        {
+            RegistryValueKind.None => RegValue.None,
+            RegistryValueKind.Unknown => uint.MaxValue,
+            var kind => (uint)(int)kind,
+        };
+        byte[] bytes = value switch
+        {
+            string text => Encoding.Unicode.GetBytes(text + "\0"),
+            string[] lines => Encoding.Unicode.GetBytes(string.Concat(lines.Select(l => l + "\0")) + "\0"),
+            int number => BitConverter.GetBytes(number),
+            long number => BitConverter.GetBytes(number),
+            byte[] raw => raw,
+            _ => [],
+        };
+        return new RegValue(name, type, bytes);
+    }
 
     public IReadOnlyList<RegistryChild> Children(string path)
     {

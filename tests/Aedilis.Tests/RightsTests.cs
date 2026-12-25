@@ -3,6 +3,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
+using Aedilis.Engine.RegistryData;
 using Aedilis.Engine.Rights;
 using Aedilis.Engine.Services;
 
@@ -433,6 +434,75 @@ public class RightsTests
         process.StandardError.ReadToEnd();
         process.WaitForExit();
         return (process.ExitCode, output.Split(["\r", "\n"], StringSplitOptions.RemoveEmptyEntries).ToList());
+    }
+
+    // ---- the registry script: its changes travel as one compressed text, so the data is read out of that ----
+
+    private static string RegistryScript(params RegOp[] ops) => RightsScripts.ChangeRegistry(RegistryChange.ScriptText(ops));
+
+    private static List<string[]> RegistryLines(string script)
+    {
+        string packed = Regex.Match(script, @"FromBase64String\('([A-Za-z0-9+/=]*)'\)").Groups[1].Value;
+        using var inflate = new System.IO.Compression.DeflateStream(new MemoryStream(Convert.FromBase64String(packed)), System.IO.Compression.CompressionMode.Decompress);
+        using var reader = new StreamReader(inflate, Encoding.UTF8);
+        return reader.ReadToEnd().Split('\n').Select(l => l.Split('\u0001')).ToList();
+    }
+
+    [Fact]
+    public void A_hostile_name_changes_the_data_of_the_registry_script_and_never_the_script()
+    {
+        string plain = RegistryScript(new SetValue(@"HKEY_CURRENT_USER\Software\Contoso", new RegValue("Name", RegValue.String, [1, 0])));
+        string Cut(string s) => Regex.Replace(s, @"FromBase64String\('[A-Za-z0-9+/=]*'\)", "DATA");
+        foreach (string name in Hostile.Where(n => !n.Any(char.IsControl)))
+        {
+            string script = RegistryScript(new SetValue(@"HKEY_CURRENT_USER\Software\" + name, new RegValue(name, RegValue.MultiString, Encoding.Unicode.GetBytes(name))),
+                new DeleteValue(@"HKEY_CURRENT_USER\Software\" + name, name));
+            Assert.Equal(Cut(plain), Cut(script));
+            var lines = RegistryLines(script);
+            Assert.Equal(name, lines[0][3]);
+            Assert.Equal("Software\\" + name, lines[1][2]);
+            string line = RightsScripts.CommandLine(script);
+            Assert.DoesNotContain('"', line);
+            Assert.DoesNotContain('\\', line);
+            Assert.DoesNotContain('\n', line);
+        }
+    }
+
+    [Fact]
+    public void The_registry_script_is_valid_PowerShell_calls_no_command_and_says_when_it_is_too_long_for_one_question()
+    {
+        var (errors, commands) = Parse([RegistryScript(new SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", new RegValue("a", RegValue.DWord, [1, 0, 0, 0])))]);
+        Assert.Equal(0, errors);
+        Assert.Empty(commands);
+        Assert.Contains("'C'{$null=$b.CreateSubKey($p)}", RegistryScript());   // an object left on the pipeline is formatted with commands loaded from modules
+
+        var noise = new Random(7);
+        byte[] Noise() { var b = new byte[40]; noise.NextBytes(b); return b; }
+        var big = Enumerable.Range(0, 80).Select(i => (RegOp)new SetValue(@"HKEY_CURRENT_USER\Software\Contoso", new RegValue("v" + i, RegValue.Binary, Noise()))).ToArray();
+        Assert.Throws<RightsTooBigException>(() => RightsScripts.CommandLine(RegistryScript(big)));
+    }
+
+    [Fact]
+    public void A_name_with_a_control_character_is_not_passed_on()
+    {
+        foreach (string name in new[] { "a\tb", "a\nb", "a\u0001b" })
+        {
+            RegOp op = new SetValue(@"HKEY_CURRENT_USER\Software\x", new RegValue(name, RegValue.String, [0, 0]));
+            Assert.Throws<ArgumentException>(() => RegistryChange.ScriptText([op]));
+            Assert.Equal(PlanProblem.UnsupportedName, RegistryChange.Plan([op], new FakeRegistry()).Problem);
+        }
+    }
+
+    // The script is run for real only where it can change nothing: it deletes a key and a value that cannot exist and copies from a key
+    // that cannot exist. (Its writing is tried only in the one trial in a test machine.)
+    [Fact]
+    public void The_registry_script_leaves_what_is_not_there_alone_and_says_when_the_key_to_copy_is_missing()
+    {
+        string ghost = @"HKEY_CURRENT_USER\Software\" + Ghost + Guid.NewGuid().ToString("N");
+        Assert.Equal(0, Run(RegistryScript(new DeleteKey(ghost), new DeleteValue(ghost, "x"), new DeleteKey(ghost + @"\Below")), null));
+        Assert.Equal(2, Run(RegistryScript(new CopyKey(ghost, ghost + "-copy")), null));
+        Assert.Null(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ghost["HKEY_CURRENT_USER\\".Length..]));
+        Assert.Null(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ghost["HKEY_CURRENT_USER\\".Length..] + "-copy"));
     }
 
     // Runs a script as the current user, with no rights and no window. Only scripts that name a ghost are ever run.
