@@ -265,6 +265,59 @@ public class RightsTests
         if (expected == RightsOutcome.Other) Assert.False(string.IsNullOrWhiteSpace(RightsOutcomes.WindowsMessage(code)));
     }
 
+    [Fact]
+    public void A_restart_stops_the_chain_in_the_order_given_and_starts_it_again_the_other_way_round()
+    {
+        var (exit, calls) = RunRestartAgainstFakes(["Fake-A", "Fake-B"], "");
+
+        Assert.Equal(0, exit);
+        Assert.Equal(["Stop Fake-A", "Stop Fake-B", "Start Fake-B", "Start Fake-A"], calls);
+    }
+
+    [Fact]
+    public void A_member_that_something_else_has_started_again_is_not_started_twice()
+    {
+        // Windows answers 1056 to a second Start and the chain would stop there: Fake-A runs as soon as Fake-B has been started
+        var (exit, calls) = RunRestartAgainstFakes(["Fake-A", "Fake-B"], "if($n -eq 'Fake-B'){$global:st['Fake-A']='Running'}");
+
+        Assert.Equal(0, exit);
+        Assert.Equal(["Stop Fake-A", "Stop Fake-B", "Start Fake-B"], calls);
+    }
+
+    // Runs the restart script as it is, in Windows PowerShell with no window, but with the service class replaced by a fake that holds
+    // the state of each service in a table and writes one line for each call. Nothing of this PC's services is touched: the text is
+    // checked for the real class before it runs. The calls returned are the Stop and Start the script made; waiting changes nothing here.
+    private static (int Exit, List<string> Calls) RunRestartAgainstFakes(string[] names, string afterStart)
+    {
+        const string real = "[ServiceProcess.ServiceController]::new($n)";
+        string script = RightsScripts.Restart(names);
+        Assert.Equal(2, (script.Length - script.Replace(real, "").Length) / real.Length);
+        string fakeScript = script.Replace(real, "(New-Fake $n)");
+        Assert.DoesNotContain("ServiceController", fakeScript);
+
+        string states = string.Join(";", names.Select(n => $"'{n}'='Running'"));
+        string prelude = $$"""
+            $global:st=@{ {{states}} };
+            function New-Fake($n){
+              $o=New-Object PSObject -Property @{N=$n};
+              $o|Add-Member ScriptProperty Status {$global:st[$this.N]};
+              $o|Add-Member ScriptMethod Stop {'Stop '+$this.N;$global:st[$this.N]='Stopped'};
+              $o|Add-Member ScriptMethod Start {'Start '+$this.N;$global:st[$this.N]='Running';$n=$this.N; {{afterStart}} };
+              $o|Add-Member ScriptMethod WaitForStatus {param($w,$t)};
+              $o};
+            """.ReplaceLineEndings(" ");
+        var info = new ProcessStartInfo(Elevation.PowerShell,
+            "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(prelude + fakeScript)))
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        using var process = Process.Start(info)!;
+        string output = process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, output.Split(["\r", "\n"], StringSplitOptions.RemoveEmptyEntries).ToList());
+    }
+
     // Runs a script as the current user, with no rights and no window. Only scripts that name a ghost are ever run.
     private static int RunPlain(string script, string? pathFirst = null)
     {
