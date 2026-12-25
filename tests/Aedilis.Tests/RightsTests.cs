@@ -374,7 +374,7 @@ public class RightsTests
                      RightsScripts.CopyLog("Application", Query, Guid.NewGuid().ToString("N"), UserSid),
                      RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), UserSid),
                  })
-            Assert.Contains("'O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1300a9;;;'+$u+')'", script);
+            Assert.Contains("'O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1300e9;;;'+$u+')'", script);
     }
 
     [Fact]
@@ -394,7 +394,7 @@ public class RightsTests
 
             var folder = new DirectoryInfo(staging).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))
                 .Cast<FileSystemAccessRule>().Single(r => r.IdentityReference.Value == UserSid);
-            Assert.Equal(FileSystemRights.ReadAndExecute | FileSystemRights.Delete | FileSystemRights.Synchronize, folder.FileSystemRights);
+            Assert.Equal(FileSystemRights.ReadAndExecute | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.Delete | FileSystemRights.Synchronize, folder.FileSystemRights);
             Assert.Equal(InheritanceFlags.None, folder.InheritanceFlags);
             var file = new FileInfo(Path.Combine(staging, "log.evtx")).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))
                 .Cast<FileSystemAccessRule>().Single(r => r.IdentityReference.Value == UserSid);

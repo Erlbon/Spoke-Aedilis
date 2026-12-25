@@ -591,6 +591,44 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
     }
 
     [Fact]
+    public void The_folder_of_a_script_that_was_ended_before_the_hand_over_can_still_be_deleted()
+    {
+        // the folder gets the rights the script gives the asking user, the file only what it has before the hand-over
+        string right = Regex.Match(RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), "S-1-5-18"), @"\(A;;(0x[0-9a-f]+);;;'\+\$u").Groups[1].Value;
+        string parent = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        var folder = Directory.CreateDirectory(Path.Combine(parent, "Spoke-Aedilis-killed"));
+        var file = new FileInfo(Path.Combine(folder.FullName, "log.evtx"));
+        File.WriteAllText(file.FullName, "x");
+        var onFile = new FileSecurity();
+        onFile.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)", AccessControlSections.Access);
+        file.SetAccessControl(onFile);
+        var onFolder = new DirectorySecurity();
+        onFolder.SetSecurityDescriptorSddlForm($"D:P(A;OICI;FA;;;SY)(A;;{right};;;{WindowsIdentity.GetCurrent().User!.Value})", AccessControlSections.Access);
+        folder.SetAccessControl(onFolder);
+        string before = EventsPage.StagingParent;
+        EventsPage.StagingParent = parent;
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => File.ReadAllText(file.FullName));
+
+            EventsPage.DeleteLeftoverStagingFolders();
+
+            Assert.Empty(Directory.EnumerateDirectories(parent));
+        }
+        finally
+        {
+            EventsPage.StagingParent = before;
+            if (Directory.Exists(folder.FullName))
+            {
+                onFolder = new DirectorySecurity();
+                onFolder.SetSecurityDescriptorSddlForm($"D:P(A;OICI;FA;;;{WindowsIdentity.GetCurrent().User!.Value})", AccessControlSections.Access);
+                folder.SetAccessControl(onFolder);
+            }
+            Directory.Delete(parent, true);
+        }
+    }
+
+    [Fact]
     public Task The_button_for_Windows_own_Event_Viewer_opens_it() => UiThread.Run(async () =>
     {
         Texts.Language = "en";

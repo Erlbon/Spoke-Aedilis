@@ -54,13 +54,13 @@ public static class RightsScripts
     // pnputil.exe, Windows' own tool, by its full name so that nothing of the user's can stand in for it
     private const string DeviceHead = Strict + Decoder + "$p=[IO.Path]::Combine([Environment]::SystemDirectory,'pnputil.exe');";
 
-    // shared by CopyLog and ListAllTasks: makes the one folder the write happens in, straight under Windows' own system folder (never
+    // shared by CopyLog and ListAllTasks: makes the one folder the write happens in, straight under Windows' own folder (never
     // its Temp folder, where any program may create something of its own) -- owned by Administrators, with the asking user's own
-    // share of its rights (0x1300a9) limited to looking inside it and deleting it, never to writing into it
+    // share of its rights (0x1300e9) limited to looking inside it and deleting it and what is in it, never to writing into it
     private static string OwnFolder(string stagingId, string userSid) =>
         "$m=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Spoke-Aedilis-'+" + Data(stagingId) + ");" +
         "$u=" + Data(userSid) + ";if([IO.Directory]::Exists($m)){exit 5};" +
-        "$n=[Security.AccessControl.DirectorySecurity]::new();$n.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1300a9;;;'+$u+')');" +
+        "$n=[Security.AccessControl.DirectorySecurity]::new();$n.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1300e9;;;'+$u+')');" +
         "$null=[IO.Directory]::CreateDirectory($m,$n);";
 
     // gives rights on the finished file itself, never the folder, so nothing else that might be in the folder is touched; the one
@@ -121,10 +121,10 @@ public static class RightsScripts
     }
 
     /// <summary>Copies the events of a log that match a query into a new .evtx file. The folder the export happens in is made straight
-    /// under Windows' own system folder, not its Temp folder: in that root folder itself only an administrator may create anything, so
+    /// under Windows' own folder, not its Temp folder: in that root folder itself only an administrator may create anything, so
     /// no same-user program can plant a folder of its own first. The folder's owner is Administrators and its rights
     /// name only administrators, the system, and the asking user (<paramref name="userSid"/>) — and that user's own share of the
-    /// rights lets them look inside the folder and delete it, nothing more: they cannot write into it, replace it, or put anything
+    /// rights lets them look inside the folder and delete it and what is in it, nothing more: they cannot write into it, replace it, or put anything
     /// beside the file while the export is under way. Only once the export has finished are rights given on the finished file itself
     /// (never the folder, so nothing else that might be in the folder is touched); that is the one single step that hands anything
     /// over. The folder is refused outright if it already exists, rather than trusting
@@ -169,7 +169,7 @@ public static class RightsScripts
     /// without rights: a <c>&lt;Tasks&gt;</c> with a <c>&lt;T&gt;</c> for each, holding in this order the path, state number, last run, last result,
     /// next run, description, author, account, run level and the task's own XML. A task that closes itself off while it is read is left out.
     ///
-    /// As <see cref="CopyLog"/>: the folder the write happens in is made straight under Windows' own system folder, owned by
+    /// As <see cref="CopyLog"/>: the folder the write happens in is made straight under Windows' own folder, owned by
     /// Administrators, with the asking user's own share of its rights (<paramref name="userSid"/>) limited to looking inside it and
     /// deleting it — never to writing into it — until rights are given on the finished file itself, the one step that hands anything
     /// over. Named from <paramref name="stagingId"/> (picked by the asking process) and Windows' own system directory; refused
