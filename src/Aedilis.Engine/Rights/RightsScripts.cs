@@ -101,20 +101,20 @@ public static class RightsScripts
                "$c=[ServiceProcess.ServiceController]::new($n);$c.Start();$c.WaitForStatus('Running','0:0:30')" + Tail;
     }
 
-    /// <summary>Copies the events of a log that match a query into a new .evtx file, which the Spoke then reads without rights.
-    /// Windows will not write over a file, so <paramref name="file"/> must not exist.
-    ///
-    /// An exported file belongs to the account that has the rights and the user who asked could never delete it, so the export goes into
-    /// a new folder that only administrators and the system can write to and is copied from there: the copy gets the rights of the folder
-    /// it lands in. No right on an existing file is changed, because the user's folder can be redirected while the script runs. The
-    /// folder is named from Windows' own system directory, not from the environment, which the user sets.</summary>
-    public static string CopyLog(string log, string query, string file) =>
-        Head + "$t=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp','Spoke-Aedilis-'+[Guid]::NewGuid().ToString('N'));" +
-        "$s=[Security.AccessControl.DirectorySecurity]::new();$s.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)');" +
+    /// <summary>Copies the events of a log that match a query into a new .evtx file, in a folder that only administrators, the system
+    /// and the asking user may use. The elevated script never writes to a path the asking process gave it: it only ever writes inside
+    /// this one folder, which it makes and names itself from <paramref name="stagingId"/> (picked by the asking process, so it can find
+    /// the folder again) and from Windows' own system directory, not from the environment, which the user sets. It is the Spoke
+    /// itself, with its own ordinary rights, that moves the copy out of this folder and deletes the folder afterwards (<paramref
+    /// name="userSid"/> is why it may). This folder is deleted here only when the export itself failed.</summary>
+    public static string CopyLog(string log, string query, string stagingId, string userSid) =>
+        Head + "$l=" + Data(log) + ";$q=" + Data(query) + ";" +
+        "$t=[IO.Path]::Combine([IO.Path]::GetDirectoryName([Environment]::SystemDirectory),'Temp','Spoke-Aedilis-'+" + Data(stagingId) + ");" +
+        "$s=[Security.AccessControl.DirectorySecurity]::new();$s.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;'+" +
+        Data(userSid) + "+')');" +
         "$null=[IO.Directory]::CreateDirectory($t,$s);" +
-        "try{$c=[IO.Path]::Combine($t,'log.evtx');[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog(" +
-        Data(log) + ",'LogName'," + Data(query) + ",$c);[IO.File]::Copy($c," + Data(file) + ")}" +
-        "finally{[IO.Directory]::Delete($t,$true)}" + Tail;
+        "try{[Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ExportLog($l,'LogName',$q,[IO.Path]::Combine($t,'log.evtx'))}" +
+        "catch{try{[IO.Directory]::Delete($t,$true)}catch{};throw}" + Tail;
 
     /// <summary>Starts a task now. <paramref name="path"/> is its folder and name, \Folder\Name.</summary>
     public static string RunTask(string path) => TaskHead + FindTask + Data(path) + ");$null=$t.Run($null)" + TaskTail;
