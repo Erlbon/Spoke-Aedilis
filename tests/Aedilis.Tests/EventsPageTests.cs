@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -231,6 +233,43 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.Equal(Texts.Say(Phrase.SavedToEvtx, "second.evtx"), page.Status.Text);
         Directory.Delete(Path.GetDirectoryName(target)!, true);
         Directory.Delete(Path.GetDirectoryName(second)!, true);
+    });
+
+    [Fact]
+    public Task Saving_as_evtx_leaves_the_old_file_alone_when_the_export_itself_fails() => UiThread.Run(async () =>
+    {
+        Texts.Language = "en";
+        using var page = Page(FakeLog.Of(5));
+        await page.LoadAsync();
+        await page.OpenFileAsync(copy.Evtx);
+        var folder = Directory.CreateTempSubdirectory("aedilis-tests-");
+        try
+        {
+            string target = Path.Combine(folder.FullName, "kept.evtx");
+            File.WriteAllText(target, "an older file the Save box has already asked about");
+            var sid = WindowsIdentity.GetCurrent().User!;
+            var deny = new FileSystemAccessRule(sid, FileSystemRights.CreateFiles, AccessControlType.Deny);
+            var security = new DirectoryInfo(folder.FullName).GetAccessControl();
+            security.AddAccessRule(deny);
+            new DirectoryInfo(folder.FullName).SetAccessControl(security);
+            try
+            {
+                await page.SaveAsync(target);
+            }
+            finally
+            {
+                security.RemoveAccessRule(deny);
+                new DirectoryInfo(folder.FullName).SetAccessControl(security);
+            }
+
+            Assert.StartsWith("Could not save: ", page.Status.Text);
+            Assert.Equal("an older file the Save box has already asked about", File.ReadAllText(target));
+            Assert.Empty(new DirectoryInfo(folder.FullName).GetFiles("*.tmp"));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
     });
 
     [Fact]
