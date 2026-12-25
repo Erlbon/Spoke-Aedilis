@@ -6,6 +6,8 @@
     <StackPanel x:Name="Box" Visibility="Collapsed" Margin="0,0,0,8">
         <TextBox x:Name="Message" Style="{DynamicResource ReadOnlyText}" AutomationProperties.LiveSetting="Polite"
                  AutomationProperties.Name="{pages:Say ColMessage}" />
+        <ToggleButton x:Name="Tick" Style="{DynamicResource RodaToggle}" Visibility="Collapsed" HorizontalAlignment="Left" Padding="12,3" Margin="0,8,0,0"
+                      AutomationProperties.Name="{pages:Say StripChoice}" />
         <WrapPanel x:Name="Buttons" Margin="0,8,0,0" />
     </StackPanel>
 </UserControl>

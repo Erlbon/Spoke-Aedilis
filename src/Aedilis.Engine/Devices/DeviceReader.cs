@@ -20,6 +20,7 @@ public static class DeviceReader
     private static readonly DevPropKey DriverDate = new(Driver, 2);
     private static readonly DevPropKey DriverVersion = new(Driver, 3);
     private static readonly DevPropKey DriverProvider = new(Driver, 9);
+    private static readonly DevPropKey DriverInf = new(Driver, 5);
 
     /// <summary>Every device Windows knows, the ones that are not connected now too, from the same source as Device Manager. Reading
     /// needs no administrator rights.</summary>
@@ -31,7 +32,8 @@ public static class DeviceReader
             string id = Text(set, data, InstanceId);
             bool present = connected.Contains(id);
             return new DeviceEntry(id, Text(set, data, Name), Text(set, data, Class), Text(set, data, Manufacturer), present,
-                present ? Problem(data.DevInst) : 0, Text(set, data, DriverVersion), Date(set, data), Text(set, data, DriverProvider), Lines(set, data, HardwareIds));
+                present ? Problem(data.DevInst) : 0, Text(set, data, DriverVersion), Date(set, data), Text(set, data, DriverProvider), Lines(set, data, HardwareIds),
+                Text(set, data, DriverInf));
         }).ToList();
     }
 
