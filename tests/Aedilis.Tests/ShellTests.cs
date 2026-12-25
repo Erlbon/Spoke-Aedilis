@@ -98,6 +98,18 @@ public class ShellTests
     {
         foreach (var page in Enum.GetValues<AedilisPage>()) Assert.Equal(page, StartOptions.PageNamed(StartOptions.NameOf(page)));
     }
+
+    [Theory]
+    [InlineData(WindowsTools.Services)]
+    [InlineData(WindowsTools.EventViewer)]
+    [InlineData(WindowsTools.TaskScheduler)]
+    [InlineData(WindowsTools.DeviceManager)]
+    [InlineData(WindowsTools.RegistryEditor)]
+    public void Windows_own_tools_are_started_from_where_Windows_keeps_them(string tool)
+    {
+        Assert.True(Path.IsPathFullyQualified(WindowsTools.PathOf(tool)));
+        Assert.True(File.Exists(WindowsTools.PathOf(tool)));
+    }
 }
 
 public class SingleInstanceTests
