@@ -79,8 +79,15 @@ public partial class TasksPage : UserControl, IToolPage
     /// <summary>Deletes the copies of all tasks that an earlier run left behind because it was ended by force.</summary>
     public static void DeleteLeftoverCopies(string folder)
     {
-        if (!Directory.Exists(folder)) return;
-        foreach (string file in Directory.EnumerateFiles(folder, "*.xml")) TryDelete(file);
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            foreach (string file in Directory.EnumerateFiles(folder, "*.xml")) TryDelete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // a folder that cannot be listed must not keep the program from starting
+        }
     }
 
     public void FocusSearch()
@@ -118,7 +125,15 @@ public partial class TasksPage : UserControl, IToolPage
     /// <summary>Asks Windows once for rights, has its PowerShell copy every task into a file of this Spoke's own, and shows them all.</summary>
     public async Task ShowAllAsync()
     {
-        Directory.CreateDirectory(CopyFolder);
+        try
+        {
+            Directory.CreateDirectory(CopyFolder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Status.End(Texts.Say(Phrase.CouldNotMakeCopyFolder, e.Message));
+            return;
+        }
         string file = Path.Combine(CopyFolder, Guid.NewGuid().ToString("N") + ".xml");
         _busy = true;
         UpdateActions();

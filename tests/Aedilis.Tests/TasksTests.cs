@@ -403,6 +403,44 @@ public class TasksTests
         Assert.Empty(Directory.GetFiles(c.Page.CopyFolder));
     });
 
+    [Fact]
+    public Task A_copy_folder_that_cannot_be_made_is_said_and_Windows_is_not_asked() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        string blocker = Path.Combine(c.Folder, "a-file");
+        File.WriteAllText(blocker, "a file where a folder is needed");
+        c.Page.CopyFolder = Path.Combine(blocker, "copy");
+        await c.Page.LoadAsync();
+
+        await c.Page.ShowAllAsync();
+
+        Assert.Empty(c.Scripts);
+        Assert.StartsWith("Could not make a folder for the copy: ", c.Page.Status.Text);
+        Assert.True(c.Page.ShowAllButton.IsEnabled);
+        Assert.Equal(6, c.Page.Shown.Count);
+    });
+
+    [Fact]
+    public void A_settings_file_that_cannot_be_written_still_keeps_the_folder_for_this_run()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string blocker = Path.Combine(folder, "a-file");
+            File.WriteAllText(blocker, "a file where a folder is needed");
+            var settings = new SpokeSettings(Path.Combine(blocker, "settings.json"));
+
+            settings.TaskBackupFolder = folder;
+
+            Assert.Equal(folder, settings.TaskBackupFolder);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
     private static async Task Until(Func<bool> done)
     {
         for (int i = 0; i < 200 && !done(); i++) await Task.Delay(25);
