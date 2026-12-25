@@ -13,7 +13,7 @@ namespace Aedilis.Pages;
 /// <summary>The Services page: every Windows service with what it needs, searched and filtered by state, and the changes for daily
 /// use: start, stop, restart and the startup type. Reading needs no rights. Each change is one script that Windows' own PowerShell runs
 /// after Windows' own question (<see cref="RightsScripts"/>); the page never runs anything with rights itself.</summary>
-public partial class ServicesPage : UserControl
+public partial class ServicesPage : UserControl, IToolPage
 {
     private readonly Func<IReadOnlyList<ServiceEntry>> _read;
     private IReadOnlyList<ServiceEntry> _all = [];
@@ -84,6 +84,8 @@ public partial class ServicesPage : UserControl
         Show();
         return true;
     }
+
+    Task IToolPage.LoadAsync() => LoadAsync();
 
     /// <summary>The services the list shows now, in order.</summary>
     internal IReadOnlyList<ServiceEntry> Shown => List.Items.OfType<ServiceRow>().Select(r => r.Entry).ToList();

@@ -15,42 +15,51 @@ public class ShellTests
 
     private static EventsPage MadeEvents() => new(false, FakeLog.Of(3).Open, () => []);
 
+    private static IToolPage Made(AedilisPage page) => page switch
+    {
+        AedilisPage.Services => MadeServices(),
+        AedilisPage.Events => MadeEvents(),
+        _ => new TasksPage(false, () => [TasksTests.Made("Backup")]),
+    };
+
     [Fact]
     public Task A_page_is_made_and_read_the_first_time_it_is_shown_and_kept_after_that() => UiThread.Run(async () =>
     {
-        int madeServices = 0, madeEvents = 0;
-        using var shell = new ShellView(false, () => { madeServices++; return MadeServices(); }, () => { madeEvents++; return MadeEvents(); });
+        var made = new List<AedilisPage>();
+        using var shell = new ShellView(false, page => { made.Add(page); return Made(page); });
 
         await shell.ShowPageAsync(AedilisPage.Events);
         Assert.IsType<EventsPage>(shell.Shown);
         Assert.Equal("sel", shell.EventsTab.Tag);
         Assert.Null(shell.ServicesTab.Tag);
-        Assert.Equal(0, madeServices);
-        Assert.Equal(3, shell.EventsPage!.Shown.Count);
+        Assert.Equal(3, ((EventsPage)shell.Shown!).Shown.Count);
 
         await shell.ShowPageAsync(AedilisPage.Services);
         var services = shell.Shown;
         Assert.Equal("sel", shell.ServicesTab.Tag);
-        Assert.Single(shell.ServicesPage!.Shown);
+        Assert.Single(((ServicesPage)services!).Shown);
 
         await shell.ShowPageAsync(AedilisPage.Events);
         await shell.ShowPageAsync(AedilisPage.Services);
         Assert.Same(services, shell.Shown);
-        Assert.Equal((1, 1), (madeServices, madeEvents));
+        Assert.Equal(new[] { AedilisPage.Events, AedilisPage.Services }, made);
+
+        PageActions.Click(shell.TasksTab);
+        Assert.IsType<TasksPage>(shell.Shown);
+        Assert.Equal("sel", shell.TasksTab.Tag);
     });
 
     [Fact]
     public Task The_tools_without_a_page_open_Windows_own_tool_and_leave_the_page_as_it_is() => UiThread.Run(async () =>
     {
         var opened = new List<string>();
-        using var shell = new ShellView(false, MadeServices, MadeEvents) { OpenTool = opened.Add };
+        using var shell = new ShellView(false, Made) { OpenTool = opened.Add };
         await shell.ShowPageAsync(AedilisPage.Events);
 
-        PageActions.Click(shell.TasksButton);
         PageActions.Click(shell.DevicesButton);
         PageActions.Click(shell.RegistryButton);
 
-        Assert.Equal(new[] { "taskschd.msc", "devmgmt.msc", "regedit.exe" }, opened);
+        Assert.Equal(new[] { "devmgmt.msc", "regedit.exe" }, opened);
         Assert.Equal(AedilisPage.Events, shell.Current);
         Assert.IsType<EventsPage>(shell.Shown);
     });
@@ -61,12 +70,12 @@ public class ShellTests
         foreach (string language in new[] { "en", "nb" })
         {
             Texts.Language = language;
-            using var shell = new ShellView(false, MadeServices, MadeEvents);
+            using var shell = new ShellView(false, Made);
             await shell.ShowPageAsync(AedilisPage.Services);
 
             Assert.Empty(PageActions.Unnamed(shell));
-            Assert.Equal(Texts.Say(Phrase.Tasks), AutomationProperties.GetName(shell.TasksButton));
-            Assert.Equal(Texts.Say(Phrase.OpensWindowsTool), AutomationProperties.GetHelpText(shell.TasksButton));
+            Assert.Equal(Texts.Say(Phrase.Devices), AutomationProperties.GetName(shell.DevicesButton));
+            Assert.Equal(Texts.Say(Phrase.OpensWindowsTool), AutomationProperties.GetHelpText(shell.DevicesButton));
             Assert.Equal(Texts.Say(Phrase.Selected), AutomationProperties.GetItemStatus(shell.ServicesTab));
         }
         Texts.Language = "en";
@@ -77,6 +86,7 @@ public class ShellTests
     [InlineData("services", AedilisPage.Services, null)]
     [InlineData("events", AedilisPage.Events, null)]
     [InlineData("EVENTS", AedilisPage.Events, null)]
+    [InlineData("tasks", AedilisPage.Tasks, null)]
     [InlineData("a-page-that-does-not-exist", AedilisPage.Services, null)]
     [InlineData("--settings settings.json events", AedilisPage.Events, "settings.json")]
     [InlineData("events --settings", AedilisPage.Events, null)]

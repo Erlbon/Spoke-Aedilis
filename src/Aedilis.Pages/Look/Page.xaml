@@ -23,6 +23,34 @@
         <Setter Property="Foreground" Value="{DynamicResource RodaBarMuted}" />
     </Style>
 
+    <!-- a column's heading that sorts the list when it is clicked: muted text, lit under the mouse, an accent line under it while the
+         keyboard is on it -->
+    <Style x:Key="ColumnHeading" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource RodaBarMuted}" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Line" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,1">
+                        <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Line" Property="BorderBrush" Value="{DynamicResource RodaBarAmber}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource RodaBarText}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- a heading's thin double line (design.md, card 2723) -->
     <Style x:Key="DoubleRule" TargetType="StackPanel">
         <Setter Property="Height" Value="3" />

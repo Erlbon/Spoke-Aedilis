@@ -30,6 +30,7 @@ public class PictureTests
             Keep(folder, $"events-reading-{look}", await EventsPicture(dark, "reading"));
             Keep(folder, $"events-needs-rights-{look}", await EventsPicture(dark, "rights"));
             Keep(folder, $"events-copy-{look}", await EventsPicture(dark, "copy"));
+            Keep(folder, $"tasks-{look}", await TasksPicture(dark));
             Keep(folder, $"window-{look}", await WindowPicture(dark));
         }
         Texts.Language = "en";
@@ -114,11 +115,20 @@ public class PictureTests
         return picture;
     }
 
+    private static async Task<BitmapSource> TasksPicture(bool dark)
+    {
+        var page = new TasksPage(dark, TasksTests.Several);
+        await page.LoadAsync();
+        page.List.SelectedIndex = page.Shown.ToList().FindIndex(t => t.Name == "Backup");
+        return await PageActions.Render(page, Width, Height);
+    }
+
     private static async Task<BitmapSource> WindowPicture(bool dark)
     {
-        using var shell = new ShellView(dark, () => new ServicesPage(dark, Services), () => new EventsPage(dark, new FakeLog(Events()).Open, () => []));
+        using var shell = new ShellView(dark, _ => new ServicesPage(dark, Services));
         await shell.ShowPageAsync(AedilisPage.Services);
-        shell.ServicesPage!.List.SelectedIndex = shell.ServicesPage.Shown.ToList().FindIndex(s => s.Name == "Spooler");
+        var services = (ServicesPage)shell.Shown!;
+        services.List.SelectedIndex = services.Shown.ToList().FindIndex(s => s.Name == "Spooler");
         return await PageActions.Render(shell, Width, Height);
     }
 
