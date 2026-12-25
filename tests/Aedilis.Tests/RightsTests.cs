@@ -243,6 +243,7 @@ public class RightsTests
     [InlineData("")]
     [InlineData("a\"b")]
     [InlineData("a\nb")]
+    [InlineData(@"ROOT\a b\")]   // PowerShell 5.1 quotes it and the last backslash then escapes the closing quote
     public void An_instance_id_that_pnputil_could_read_as_an_option_is_refused_before_any_script_is_made(string id)
     {
         Assert.Throws<ArgumentException>(() => RightsScripts.SetDeviceEnabled(id, false));
@@ -255,6 +256,7 @@ public class RightsTests
     [InlineData("oem1.inf /force")]
     [InlineData(@"..\oem1.inf")]
     [InlineData("oem.inf")]
+    [InlineData("oem1.inf\n")]   // $ would let a final line break through
     public void Only_a_package_in_the_driver_store_under_an_oem_name_can_be_deleted(string package)
     {
         Assert.Throws<ArgumentException>(() => RightsScripts.UninstallDevice(@"ROOT\x", package));

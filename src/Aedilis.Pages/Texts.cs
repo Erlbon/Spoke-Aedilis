@@ -54,7 +54,7 @@ public enum Phrase
     ReadingDevices, DevicesAll, DevicesSome, NoDeviceMatches, CouldNotReadDevices, OpenWindowsDevices,
     StripChoice, DisableDevice, EnableDevice, UninstallDevice, RollBackDriver, ScanDevices, ScanDevicesTip, DisableDeviceQuestion, LockOutNote,
     UninstallDeviceQuestion, AlsoDeletePackage, RollBackQuestion, DeviceDisabledDone, DeviceEnabledDone, DeviceUninstalledDone,
-    DriverRolledBackDone, DevicesScannedDone, NeedsRestart, NoEarlierDriver, PackageKept, DeviceNoReason, DeviceError, DeviceNotChanged,
+    DriverRolledBackDone, DevicesScannedDone, NeedsRestart, NoEarlierDriver, PackageKept, DeviceNoReason, DeviceError, DeviceNotChanged, DeviceNotPassedOn,
     // registry
     KeyLabel, Go, GoTip, KeysHeading, ValuesHeading, DataHeading, ColType, ColData, DefaultValue, ValueNotSet, PickKey, PickValue, KeyClosed, KeyClosedShort,
     CopyPath, CopyPathTip, CopyName, CopyValue, FindKeyNames, FindValueNames, FindData, Find, CloseResults, Results,
@@ -450,6 +450,8 @@ public static class Texts
         [Phrase.DeviceNoReason] = ("Windows' PowerShell stopped without saying why, so nothing more is known. Refresh the list to see what changed, or use Windows' own Device Manager.",
                                    "Windows' PowerShell stoppet uten å si hvorfor, så mer er ikke kjent. Oppdater listen for å se hva som ble endret, eller bruk Windows' egen Enhetsbehandling."),
         [Phrase.DeviceError] = ("(Windows setup error 0x{0:X8})", "(Feil fra Windows' enhetsoppsett 0x{0:X8})"),
+        [Phrase.DeviceNotPassedOn] = ("The instance id of {0} is one that this program will not pass on to Windows' tool (it holds a character the tool cannot carry, or it is too long for one question). Use Windows' own Device Manager for this.",
+                                      "Forekomst-ID-en til {0} er en dette programmet ikke gir videre til Windows' verktøy (den har et tegn verktøyet ikke kan ta imot, eller den er for lang til ett spørsmål). Bruk Windows' egen Enhetsbehandling til dette."),
         [Phrase.DeviceNotChanged] = ("Windows accepted the change, but {0} still shows as it did. Refresh the list in a moment, or restart.", "Windows godtok endringen, men {0} vises fortsatt som før. Oppdater listen om litt, eller start på nytt."),
 
         [Phrase.KeyLabel] = ("Key", "Nøkkel"),

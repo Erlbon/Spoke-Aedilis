@@ -359,15 +359,46 @@ public class DevicesTests
     });
 
     [Fact]
+    public Task A_device_whose_id_cannot_be_passed_on_is_said_and_no_question_goes_to_Windows_and_the_page_goes_on() => UiThread.Run(async () =>
+    {
+        var m = new Machine();
+        m.Devices.Add(Made("Odd \"one\"", "Camera"));   // the quote is in its instance id too
+        await m.Pick("Odd \"one\"");
+        PageActions.Click(m.Page.UninstallButton);
+        PageActions.Click(m.Page.Strip.ShownButtons[0]);
+        await m.Page.Changed;
+
+        Assert.Empty(m.Scripts);
+        Assert.Contains("will not pass on to Windows' tool", m.Page.Strip.Text);
+        Assert.True(m.Page.UninstallButton.IsEnabled);
+        Assert.True(m.Page.ScanButton.IsEnabled);
+    });
+
+    [Fact]
+    public Task A_question_that_is_left_open_is_closed_when_another_change_starts() => UiThread.Run(async () =>
+    {
+        var m = new Machine();
+        await m.Pick("USB Root Hub");
+        PageActions.Click(m.Page.UninstallButton);
+        Assert.True(m.Page.Strip.IsOpen);
+        PageActions.Click(m.Page.DisableButton);
+        await m.Page.Changed;
+        Assert.False(m.Page.Strip.IsOpen);
+        Assert.Single(m.Scripts);
+    });
+
+    [Fact]
     public Task Scan_for_changes_asks_Windows_once_and_reads_the_devices_again() => UiThread.Run(async () =>
     {
         var m = new Machine();
         await m.Page.LoadAsync();
+        Assert.True(m.Page.ScanButton.IsEnabled);   // with no device picked, once the list is read
         m.Devices.Add(Made("New thing", "Camera"));
 
         PageActions.Click(m.Page.ScanButton);
         await m.Page.Changed;
 
+        Assert.True(m.Page.ScanButton.IsEnabled);
         Assert.Equal(RightsScripts.ScanDevices(), Assert.Single(m.Scripts));
         Assert.Contains(m.Page.Shown, d => d.Name == "New thing");
         Assert.Equal("Windows has looked for hardware changes.", m.Page.Status.Text);

@@ -88,6 +88,7 @@ public partial class DevicesPage : UserControl, IToolPage
         }
         _loading = false;
         Show();
+        UpdateActions();   // Show() only tells the buttons when the picked device changes
         return true;
     }
 
@@ -160,6 +161,7 @@ public partial class DevicesPage : UserControl, IToolPage
     {
         var d = Picked;
         bool idle = d != null && !_loading && !_busy;
+        if (!idle) Strip.Hide();   // a question that was left open must not start a second change while one runs
         DisableButton.IsEnabled = idle && d!.Present && !d.Disabled;
         EnableButton.IsEnabled = idle && d!.Disabled;
         UninstallButton.IsEnabled = idle;
@@ -215,13 +217,24 @@ public partial class DevicesPage : UserControl, IToolPage
     /// <param name="check">A device that Windows must now show in a state, as pnputil ends with 0 even for an id that no device has.</param>
     private async Task ChangeAsync(string name, Func<string> script, string done, string? kept = null, (string Id, Func<DeviceEntry, bool> Worked)? check = null)
     {
+        string text;
+        try
+        {
+            text = script();
+            RightsScripts.CommandLine(text);   // too long for one question to Windows: refused before anything is asked
+        }
+        catch (Exception e) when (e is ArgumentException or RightsTooBigException)   // an instance id that pnputil's command line cannot carry
+        {
+            Strip.Show(Texts.Say(Phrase.DeviceNotPassedOn, name), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
         _busy = true;
         UpdateActions();
         Status.Begin(Texts.Say(Phrase.WaitingForWindows));
         int code;
         try
         {
-            code = await Elevate(script());
+            code = await Elevate(text);
         }
         finally
         {
@@ -241,10 +254,10 @@ public partial class DevicesPage : UserControl, IToolPage
             return;
         }
         bool read = await ReadAsync();
-        string text = outcome == RightsOutcome.DriverPackageKept ? kept! : done;
-        if (outcome == RightsOutcome.RestartNeeded) text += " " + Texts.Say(Phrase.NeedsRestart);
-        else if (check is { } c && _all.FirstOrDefault(d => d.InstanceId == c.Id) is { } now && !c.Worked(now)) text = Texts.Say(Phrase.DeviceNotChanged, name);
-        Status.End(text + (read ? "" : " " + Status.Text));
+        string said = outcome == RightsOutcome.DriverPackageKept ? kept! : done;
+        if (outcome == RightsOutcome.RestartNeeded) said += " " + Texts.Say(Phrase.NeedsRestart);
+        else if (read && check is { } c && _all.FirstOrDefault(d => d.InstanceId == c.Id) is { } now && !c.Worked(now)) said = Texts.Say(Phrase.DeviceNotChanged, name);
+        Status.End(said + (read ? "" : " " + Status.Text));
     }
 
     /// <summary>Windows' refusal in plain words.</summary>

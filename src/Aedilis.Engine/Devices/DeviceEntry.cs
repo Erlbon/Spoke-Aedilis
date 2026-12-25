@@ -30,11 +30,11 @@ public sealed record DeviceEntry(
 
     /// <summary>Switching it off or removing it can leave the user without a keyboard, a mouse, a disk, a screen or a network (card 4294A:
     /// the page warns and does not refuse). A network adapter counts only while it works.</summary>
-    public bool CanLockYouOut => Present && LockOutClasses.Contains(Class, StringComparer.OrdinalIgnoreCase) && (Class != "Net" || Problem == 0);
+    public bool CanLockYouOut => Present && LockOutClasses.Contains(Class, StringComparer.OrdinalIgnoreCase) && (!Class.Equals("Net", StringComparison.OrdinalIgnoreCase) || Problem == 0);
 
     /// <summary>The driver comes from a package that was added to the driver store (oem12.inf), which can be deleted; Windows' own
     /// drivers (display.inf) cannot.</summary>
     public bool HasOwnDriverPackage => IsOwnPackage(DriverInf);
 
-    public static bool IsOwnPackage(string inf) => Regex.IsMatch(inf, @"^oem[0-9]+\.inf$", RegexOptions.IgnoreCase);
+    public static bool IsOwnPackage(string inf) => Regex.IsMatch(inf, @"^oem[0-9]+\.inf\z", RegexOptions.IgnoreCase);
 }

@@ -194,8 +194,9 @@ public static class RightsScripts
                "$c=$t.CreateType();$m=[Runtime.InteropServices.Marshal];$z=$(if([IntPtr]::Size -eq 8){32}else{28});$g=$m::AllocHGlobal($z);$m::WriteInt32($g,0,$z);$q=$m::AllocHGlobal(4);$m::WriteInt32($q,0,0);" +
                "$s=$c::SetupDiCreateDeviceInfoList([IntPtr]::Zero,[IntPtr]::Zero);" +
                // the error is read at once with the real GetLastError: the one that .NET keeps for a call (SetLastError) was not kept for a method made like this
-               "$k=$c::SetupDiOpenDeviceInfoW($s," + Data(instanceId) + ",[IntPtr]::Zero,0,$g);$e=$c::GetLastError();if(-not $k){exit $e};" +
-               "$k=$c::DiRollbackDriver($s,$g,[IntPtr]::Zero,1,$q);$e=$c::GetLastError();if(-not $k){exit $e};" +
+               // a failure whose number was lost (0) must still end as a failure
+               "$k=$c::SetupDiOpenDeviceInfoW($s," + Data(instanceId) + ",[IntPtr]::Zero,0,$g);$e=$c::GetLastError();if(-not $e){$e=1};if(-not $k){exit $e};" +
+               "$k=$c::DiRollbackDriver($s,$g,[IntPtr]::Zero,1,$q);$e=$c::GetLastError();if(-not $e){$e=1};if(-not $k){exit $e};" +
                "if($m::ReadInt32($q) -ne 0){exit 3010}" + Tail;
     }
 
@@ -222,10 +223,11 @@ public static class RightsScripts
         return Convert.ToBase64String(packed.ToArray());
     }
 
-    // pnputil takes the instance id as an argument: one that starts with / or - would be read as an option
+    // pnputil takes the instance id as an argument: one that starts with / or - would be read as an option, and one that ends in a
+    // backslash and holds a space reaches it as another id (PowerShell 5.1 puts quotes round it, and the backslash then escapes the last one)
     private static void RequireInstanceId(string id)
     {
-        if (id.Length == 0 || id[0] is '/' or '-' || id.Any(c => c == '"' || char.IsControl(c)))
+        if (id.Length == 0 || id[0] is '/' or '-' || id[^1] == '\\' || id.Any(c => c == '"' || char.IsControl(c)))
             throw new ArgumentException("The instance id could be read as an option of pnputil, or holds a character that its command line cannot carry.", nameof(id));
     }
 
