@@ -16,15 +16,15 @@ Aedilis is new and has no release. To try it now, build it yourself: see [Develo
 You need 64-bit Windows 10 or 11.
 
 > [!WARNING]
-> Try Aedilis in a virtual machine first. These changes were tested only in the program's own tests, never on a real Windows:
+> Try Aedilis in a virtual machine first. The scripts that make most of the changes were run in a virtual machine with Windows 11.
+> These things were not tried there:
 >
-> - all changes to devices
-> - all changes to the registry
-> - creating, editing and importing tasks
+> - the buttons on the **Tasks**, **Devices** and **Registry** pages
+> - editing and importing a task from the page
+> - uninstalling a device, and deleting its driver
+> - a user without administrator rights
 >
-> Nobody has yet imported a saved copy to go back.
-
-The changes to services, and the other changes to tasks, were tried in a virtual machine with Windows 11.
+> Aedilis was not tried on Windows 10.
 
 ## What it can do
 
