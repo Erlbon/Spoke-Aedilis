@@ -71,13 +71,20 @@ A change in `HKEY_CURRENT_USER` needs no rights. The same script then runs as th
 
 The copy of a log is deleted when the user leaves the log, refreshes, or closes the window. The next start deletes what a crash left.
 
-## What is not tried
+## What is tried, and what is not
 
-These need a trial in a virtual machine before the first release:
+A trial on 25 December 2026, in a virtual machine with Windows 11, ran these scripts through Windows' own question:
 
-- **Devices:** disable, enable, uninstall, roll back a driver, and scan for changes.
-- **Registry:** each kind of change, and the import of a saved copy in Aedilis and in Registry Editor.
-- **Tasks:** create, edit and import, for the user and for SYSTEM.
+- **Registry:** changes, saved copies and imports, checked with `reg.exe`.
+- **Tasks:** create and replace, as the user and as SYSTEM.
+- **Devices:** scan, disable, enable and roll back.
+
+These still need a trial before the first release:
+
+- The windows of the Tasks, Devices and Registry pages.
+- Editing and importing a task from the page.
+- Uninstalling a device, deleting a real driver package, and a device that Windows refuses to disable.
+- A saved `.reg` copy in Registry Editor's own window, and a double-click on one.
 - A user without administrator rights who gives an administrator's name and password.
 - Windows 10, a physical PC, and a screen reader.
 
