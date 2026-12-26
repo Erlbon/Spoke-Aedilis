@@ -8,6 +8,15 @@
     <RootNamespace>Aedilis</RootNamespace>
     <Description>The administration tools Spoke: Windows services and event logs.</Description>
     <UseWPF>true</UseWPF>
+    <!-- Self-contained like Roda.exe: Roda's starting copy, beside it, runs on Roda's own runtime and does not start otherwise -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+
+  <!-- the small release file, without .NET in it: the copy Roda's Spokes share, in the DotNet folder beside Aedilis's; else the one installed in Windows -->
+  <PropertyGroup Condition="'$(SelfContained)' != 'true'">
+    <AppHostDotNetSearch>AppRelative;Global</AppHostDotNetSearch>
+    <AppHostRelativeDotNet>..\DotNet</AppHostRelativeDotNet>
   </PropertyGroup>
 
   <ItemGroup>
