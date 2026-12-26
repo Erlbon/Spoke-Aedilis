@@ -16,7 +16,7 @@ dotnet test Aedilis.slnx
 - To keep the pictures that the tests draw of each page, set `AEDILIS_PICTURES` to a folder first. They show both looks and both
   languages.
 - `pack.ps1` makes `release\Spoke-Aedilis-<version>-win-x64.zip` and `SHA256SUMS`, which Roda's Spokes page downloads. The zip
-  includes .NET. The version is in `Directory.Build.props`.
+  includes .NET. A small zip, whose name ends in `-net10`, runs on the .NET that Roda's Spokes share. The version is in `Directory.Build.props`.
 
 ## The parts
 
