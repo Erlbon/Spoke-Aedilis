@@ -1,89 +1,96 @@
 # Spoke-Aedilis
 
-The administration tools of Windows, in one window with a strip of pages: **Services**, **Events**, **Tasks**, **Devices** and
-**Registry** are built. A Spoke of
-[Roda](https://github.com/Erlbon/Roda). *Aedilis* is Latin for the aedile, the Roman official who kept the city's
-buildings, streets and markets in order. Like every Roda Spoke, it has a repository and a licence of its own: Apache 2.0.
+Aedilis puts the administration tools of Windows in one window: services, event logs, scheduled tasks, devices and the registry.
 
-It is a program of its own: it runs with or without Roda. Roda's setup is to carry a starting copy, and the Spokes page
-to update it from this repository's releases (`Spoke-Aedilis-<version>-win-x64.zip`, made by `pack.ps1`); Roda's
-Win+X menu lines for Services and Event Viewer are to start it on its Services and Events pages, and a second click
-comes to the same window. That side is a pull request in Roda's repository. The decisions behind it are in Roda's
-`docs/ROADMAP.md`: card 4274A and the cards 4282-4288.
+It is made for [Roda](https://github.com/Erlbon/Roda), a desktop for Windows, but it also works alone. *Aedilis* is Latin for the
+official who took care of the buildings and streets of Rome.
 
-**Status, 25 Dec 2026: built, not released.** The pages, the scripts and their failure paths are tested. The program has
-been run in a Windows 11 virtual machine, as an administrator, through Windows' real question: start, restart,
-startup type, answering No, the Security log, a second start, Roda's settings. Not tried: a standard user who gives an
-administrator's name and password, a physical PC, Windows 10, a screen reader. The Tasks buttons (run, end, disable,
-enable, delete, show all) are tested here against tasks that cannot exist and with made-up answers from Windows, and their
-scripts were run in the virtual machine through Windows' real question against tasks made there (the pages themselves
-were not driven in the machine).
+> [!WARNING]
+> Aedilis can change important parts of Windows. A wrong change can stop programs, or stop Windows from starting. Change only what
+> you know. Aedilis cannot undo a change for you: see [Before you change something](#before-you-change-something).
 
-## What it does
+## There is no download yet
 
-- **Services.** Every service with its status and startup type, searched by name, filtered by All, Running or
-  Stopped, with the account, the program, what it needs and which running services need it. **Start, Stop,
-  Restart** and the **startup type** (Automatic, Automatic (delayed start), Manual, Disabled) are buttons with a
-  shield. Stopping or restarting a service that running services need first names them and waits for your answer; the
-  change stops exactly those, each before what it needs. A refusal from Windows is said in plain words with its error
-  number; for a disabled service the way out is a button, "Set to Manual and start". Not built: pause and resume,
-  recovery actions, start parameters. A button opens Windows' own Services for those.
-- **Events.** The logs of this PC, or a saved `.evtx` file, newest first, a page at a time, narrowed by level, time
-  and words; copy an event; save what matches as `.evtx`, `.csv` or `.xml`; open a saved `.evtx`. It never clears or
-  changes a log. The **Security** log is kept from a plain user by Windows: after one Windows question, the page shows
-  the last 7 days from a copy of the log, which is deleted when you leave the log, close the window or refresh (which
-  asks again). A button opens Windows' own Event Viewer.
-- **Tasks.** The scheduled tasks with when each runs and what it does, in words, and how its last run went; searched,
-  filtered by All, Running, Disabled or Failed last time, with or without Windows' own, sorted by any column; copy a
-  task, save the list as `.csv`, export a task as `.xml`. For the picked task, buttons with a shield: **Run now** and
-  **End** (each first asks and shows the program), **Disable** (asks one more sentence for a task in Microsoft's own
-  folder) and **Enable**, and **Delete**, which first saves the task as an `.xml` file in a folder you choose once, and
-  deletes only if that worked. Windows leaves out the tasks that only an administrator may see: **Show all tasks**
-  asks Windows once and lists every task from a copy (Refresh asks again). Not built yet: making and editing a task,
-  importing one. A button opens Windows' own Task Scheduler for those.
-- **Devices.** The devices Windows knows, by class, with their driver (version, date, provider), whether they work and,
-  for one that does not, Windows' problem number in words; searched (name, class, maker, hardware id), filtered by All,
-  With a problem or Disabled, with or without the devices that are not connected now (hidden by default, as in Device
-  Manager); copy a device, save the list as `.csv`. It changes nothing yet: a button opens Windows' own Device Manager
-  for that.
-- **Registry.** The five hives as a tree that reads a key only when it is opened, with the picked key's values (name,
-  type, data; numbers in hexadecimal and decimal, binary as hexadecimal bytes) and the picked value's whole data below;
-  go to a path (as Registry Editor writes it, or with HKLM, HKCU and the other short names); find key names, value names
-  and data from the picked key, or from every hive that holds its own data, in the background, with Stop, at most 1000
-  matches; a click on a match goes to it; copy path, name and value. It only reads. A key that Windows keeps closed to a
-  plain user is shown and says so when it is picked. The search leaves out binary data and `CurrentControlSet` (a link to
-  one of the ControlSets, which it visits anyway). A button opens Windows' own Registry Editor.
-- **The window.** One window for each Windows session and each kind of rights (a program started with administrator
-  rights has its own). Roda's look (Metal Light or Dark, from Roda's settings) and words (English and Norwegian, from
-  Roda's language). Every button, box and list has a name for a screen reader, tested
-in both languages; not tried with a real screen reader.
+Aedilis is new and has no release. To try it now, build it yourself: see [Developing](docs/DEVELOPING.md).
 
-## How administrator rights are asked for
+You need 64-bit Windows 10 or 11.
 
-Nothing of this program runs with administrator rights. The window, the pages and everything they read run as you.
-Each change is one fixed line of Windows PowerShell that Windows' own `powershell.exe` runs after Windows' own
-question (UAC), once for each change; the exit code that comes back is the Windows error number, which the page turns
-into words. The line is a constant: what varies (a service's name, a log's name, a query, a file) is passed as base64
-between single quotes, so it is data and never code, whatever characters it holds. The text holds no double quote and
-no backslash, so Windows' reading of a command line cannot change it either. It asks PowerShell for no command out of a
-module and starts `sc.exe` by its full path, because PowerShell looks through the PATH and the user's own module
-folders for a command it has not loaded yet, and a user can write there. The scripts are in
-`src/Aedilis.Engine/Rights/RightsScripts.cs`, with tests that run them without rights against names that cannot exist.
+> [!WARNING]
+> Try Aedilis in a virtual machine first. These changes were tested only in the program's own tests, never on a real Windows:
+>
+> - all changes to devices
+> - all changes to the registry
+> - creating, editing and importing tasks
+>
+> Nobody has yet imported a saved copy to go back.
 
-What is left on disk: the copy of the Security log that the Events page reads, in this program's own folder in the
-temporary folder (a program started with administrator rights has a folder of its own, so that neither deletes the other's
-copy; deleted when you leave the log, close the window or refresh; a copy that a crash, or closing the window
-while Windows is still making it, left behind is deleted the next time the program starts); the same folder holds the
-copy of all tasks for as long as it takes to read it; the `.xml` copies of tasks you delete, in the folder you chose;
-and one small settings file in your profile (`Spoke-Aedilis\settings.json` under your application data) that
-remembers that folder.
+The changes to services, and the other changes to tasks, were tried in a virtual machine with Windows 11.
 
-## Build and test
+## What it can do
 
-```powershell
-dotnet build Aedilis.slnx
-dotnet test  Aedilis.slnx
-```
+| Page | What you can see | What you can change |
+|---|---|---|
+| **Services** | Every service, its status and startup type, and which running services need it | Start, stop, restart, and the startup type |
+| **Events** | The event logs of this PC, or a saved `.evtx` file | Nothing. You can save events as `.evtx`, `.csv` or `.xml` |
+| **Tasks** | The scheduled tasks: when they run, what they do, and how the last run went | Run, end, disable, enable, create, edit, import and delete |
+| **Devices** | The devices, their drivers, and the problems that Windows found | Disable, enable, uninstall, and go back to the earlier driver |
+| **Registry** | Keys, values, and who has permission to use a key | Create, edit, rename, delete, and import a `.reg` file |
 
-Windows 10 or 11, 64-bit, .NET 10. Set `AEDILIS_PICTURES` to a folder before the tests to keep the pictures they draw
-of each page (both looks, both languages), made in memory without a window.
+Each page also has a search box, and a button that opens Windows' own tool. Use that tool for what Aedilis cannot do.
+
+The window is in English or Norwegian. With Roda, it uses the language and the look of Roda.
+
+## Before you change something
+
+Windows asks for permission before almost every change. If you answer **No**, nothing changes. Two cases are different:
+
+- A change in `HKEY_CURRENT_USER`, your own part of the registry, needs no permission from Windows.
+- If you start Aedilis as administrator, Windows does not ask again. Start it in the normal way.
+
+Aedilis has no undo button. This table shows what you can do after a change:
+
+| Change | How to go back |
+|---|---|
+| Startup type of a service | Set the earlier type again. Write it down first. |
+| Disabled task or device | Press **Enable**. |
+| Deleted task | Aedilis saves a copy first, as an `.xml` file in a folder that you choose. Press **Import...** and choose the copy. |
+| Edited task | Aedilis saves no copy. Press **Export task...** before you edit. |
+| Registry | Aedilis saves what it changes or deletes first, as a `.reg` file in a folder that you choose. Import that file. |
+| Uninstalled device | Press **Scan for changes**. Windows finds a connected device again, but its settings are gone. |
+
+> [!WARNING]
+> - **Services:** if you set a service to **Disabled**, nothing can start it. Parts of Windows that need it stop working.
+> - **Tasks:** **End** stops the program at once. Unfinished work can be lost.
+> - **Devices:** if you disable or uninstall a keyboard, mouse, disk, display or network device, you can lose the use of the PC.
+> - **Registry:** make a restore point in Windows before a large change. A `.reg` copy does not remove keys and values that were
+>   added, and a key that you rename loses its own permissions.
+
+An imported task keeps the name of its file, and goes in the top folder. Some copies cannot be imported here, for example a task that
+runs as another account. Import these in Windows' Task Scheduler.
+
+## Events that need permission
+
+Windows does not show the **Security** log to everyone. Press **Ask Windows for rights** to see the last 7 days, from a copy of the
+log. Aedilis deletes the copy when you open another log, refresh, or close the window.
+
+Files that you save yourself stay where you saved them. Event logs can hold the names of people and PCs. Read them before you share
+them.
+
+## Privacy
+
+Aedilis does not use the internet and has no account. It keeps a small settings file in `%APPDATA%\Spoke-Aedilis`, with the folders
+that you chose and your favourite registry keys.
+
+## Help and contact
+
+Questions, bugs and ideas: [open an issue](https://github.com/Erlbon/Spoke-Aedilis/issues).
+
+Do not post a security problem in public. Write to [erlbon@proton.me](mailto:erlbon@proton.me).
+
+## For developers
+
+The build, the parts and the rules for administrator rights are in [docs/DEVELOPING.md](docs/DEVELOPING.md).
+
+## Licence
+
+Apache License 2.0, see [LICENSE](LICENSE). For the other code and the font, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
