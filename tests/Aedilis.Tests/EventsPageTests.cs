@@ -372,6 +372,7 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         var log = FakeLog.Of(10);
         log.NeedsRightsFor = "Security";
         var windows = new MadeUpCopier(answers);
+        EventsPage.StagingParent = Path.GetTempPath();
         string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
         var page = Page(log);
         page.CopyFolder = folder;
@@ -570,6 +571,61 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.Equal(new[] { "other.txt" }, Directory.EnumerateFiles(folder).Select(Path.GetFileName));
         EventsPage.DeleteLeftoverCopies(Path.Combine(folder, "no-such-folder"));
         Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public void Staging_folders_an_earlier_run_left_behind_are_deleted_and_no_other_folder()
+    {
+        string parent = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(parent, "Spoke-Aedilis-left-behind"));
+        File.WriteAllText(Path.Combine(parent, "Spoke-Aedilis-left-behind", "log.evtx"), "x");
+        Directory.CreateDirectory(Path.Combine(parent, "Somebody-else"));
+        string before = EventsPage.StagingParent;
+        EventsPage.StagingParent = parent;
+
+        EventsPage.DeleteLeftoverStagingFolders();
+        EventsPage.StagingParent = before;
+
+        Assert.Equal(new[] { "Somebody-else" }, Directory.EnumerateDirectories(parent).Select(Path.GetFileName));
+        Directory.Delete(parent, true);
+    }
+
+    [Fact]
+    public void The_folder_of_a_script_that_was_ended_before_the_hand_over_can_still_be_deleted()
+    {
+        // the folder gets the rights the script gives the asking user, the file only what it has before the hand-over
+        string right = Regex.Match(RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), "S-1-5-18"), @"\(A;;(0x[0-9a-f]+);;;'\+\$u").Groups[1].Value;
+        string parent = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        var folder = Directory.CreateDirectory(Path.Combine(parent, "Spoke-Aedilis-killed"));
+        var file = new FileInfo(Path.Combine(folder.FullName, "log.evtx"));
+        File.WriteAllText(file.FullName, "x");
+        var onFile = new FileSecurity();
+        onFile.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)", AccessControlSections.Access);
+        file.SetAccessControl(onFile);
+        var onFolder = new DirectorySecurity();
+        onFolder.SetSecurityDescriptorSddlForm($"D:P(A;OICI;FA;;;SY)(A;;{right};;;{WindowsIdentity.GetCurrent().User!.Value})", AccessControlSections.Access);
+        folder.SetAccessControl(onFolder);
+        string before = EventsPage.StagingParent;
+        EventsPage.StagingParent = parent;
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => File.ReadAllText(file.FullName));
+
+            EventsPage.DeleteLeftoverStagingFolders();
+
+            Assert.Empty(Directory.EnumerateDirectories(parent));
+        }
+        finally
+        {
+            EventsPage.StagingParent = before;
+            if (Directory.Exists(folder.FullName))
+            {
+                onFolder = new DirectorySecurity();
+                onFolder.SetSecurityDescriptorSddlForm($"D:P(A;OICI;FA;;;{WindowsIdentity.GetCurrent().User!.Value})", AccessControlSections.Access);
+                folder.SetAccessControl(onFolder);
+            }
+            Directory.Delete(parent, true);
+        }
     }
 
     [Fact]
