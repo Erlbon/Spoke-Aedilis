@@ -628,7 +628,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
     /// <summary>The changes of a form, which the user has asked for by clicking Save: no question of the page's own.</summary>
     private async Task ApplyAsync(IReadOnlyList<RegOp> ops, string done, string goTo)
     {
-        if (await CheckAsync(ops, RegistryPath.Display(ops[0].Key)) is not { } check) return;
+        if (await CheckAsync(ops, RegistryPath.Display(ops[0].Key)) is not { } check || _busy) return;   // busy: another change started while this one was being checked
         CloseForm();
         await Ask(null, "", check, done, goTo);
     }
@@ -663,6 +663,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
 
     private async Task RunAsync(Checked check, string done, string? folder, string? goTo)
     {
+        if (_busy) return;   // the question of a change that was still being checked came up while another one runs
         var ops = check.Plan.Ops;
         _busy = true;
         UpdateButtons();
