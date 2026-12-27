@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Windows;
@@ -100,10 +101,26 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
     /// <summary>Opens one of Windows' own tools.</summary>
     public Action<string> OpenTool { get; set; } = WindowsTools.Open;
 
-    /// <summary>The folder for the copies of logs: one of this Spoke's own in the temp folder, so that nothing else is in it.</summary>
+    /// <summary>The folder for the copies of logs: one of this Spoke's own, so that nothing else is in it.</summary>
     public string CopyFolder { get; set; } = DefaultCopyFolder;
 
-    public static string DefaultCopyFolder => Path.Combine(Path.GetTempPath(), SingleInstance.Named("Spoke-Aedilis", SingleInstance.IsElevated));
+    /// <summary>In the temp folder. A program with administrator rights has it straight under Windows' own folder, where only an
+    /// administrator can make one: in the temp folder any program could put a link to another folder in its place, and
+    /// <see cref="DeleteLeftoverCopies"/> would delete that folder's files.</summary>
+    public static string DefaultCopyFolder => Path.Combine(SingleInstance.IsElevated ? StagingParent : Path.GetTempPath(), "Spoke-Aedilis");
+
+    /// <summary>Makes the folder for copies; one made with administrator rights is closed to everyone else.</summary>
+    internal static void MakeCopyFolder(string folder)
+    {
+        if (!SingleInstance.IsElevated)
+        {
+            Directory.CreateDirectory(folder);
+            return;
+        }
+        var rights = new DirectorySecurity();
+        rights.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)");
+        new DirectoryInfo(folder).Create(rights);
+    }
 
     /// <summary>Where the elevated copy of a log is exported to before the Spoke, with its own rights (limited, once the export is
     /// done, to looking inside this one folder and deleting it), moves the file into <see cref="CopyFolder"/> and deletes this
@@ -185,7 +202,7 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         string file = Path.Combine(CopyFolder, stagingId + ".evtx");
         try
         {
-            Directory.CreateDirectory(CopyFolder);
+            MakeCopyFolder(CopyFolder);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -269,39 +286,26 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         {
             if (evtx)
             {
-                // export into a fresh name first (Windows will not write over a file itself) and only replace the
-                // old one, if any, once that export has succeeded - never delete the old file before a new one exists
-                string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    await Task.Run(() =>
-                    {
-                        EventExport.SaveEvtx(SourceOf(log), filter, temp);
-                        // the Save box already asked to replace the old file, if any; File.Replace does that as one
-                        // step, so there is never a moment where neither the old nor the new file is at that path
-                        if (File.Exists(file)) File.Replace(temp, file, null);
-                        else File.Move(temp, file);
-                    }, cts.Token);
-                }
-                finally
-                {
-                    if (File.Exists(temp)) File.Delete(temp);
-                }
+                await Task.Run(() => WriteThenReplace(file, temp => EventExport.SaveEvtx(SourceOf(log), filter, temp)), cts.Token);
                 _message = Texts.Say(filter.Text.Length > 0 ? Phrase.SavedToEvtx : Phrase.SavedTo, Path.GetFileName(file));
             }
             else
             {
-                var all = await Task.Run(() => ReadAll(SourceOf(log), filter, cts.Token), cts.Token);
-                if (all == null)   // stopped: nothing is written
+                await Task.Run(() => WriteThenReplace(file, temp =>
                 {
-                    _message = Texts.Say(Phrase.StoppedSaving);
-                    return;
-                }
-                await File.WriteAllTextAsync(file, extension == ".csv" ? EventExport.ToCsv(all) : EventExport.ToXml(all), new UTF8Encoding(true), cts.Token);
+                    using var to = new StreamWriter(temp, false, new UTF8Encoding(true));
+                    var all = ReadAll(SourceOf(log), filter, cts.Token);
+                    if (extension == ".csv") EventExport.WriteCsv(to, all);
+                    else EventExport.WriteXml(to, all);
+                }), cts.Token);
                 _message = Texts.Say(Phrase.SavedTo, Path.GetFileName(file));
             }
         }
-        catch (Exception e) when (e is not OperationCanceledException)   // a folder that cannot be written to, a full disk, a log that cannot be read
+        catch (OperationCanceledException)
+        {
+            _message = Texts.Say(Phrase.StoppedSaving);
+        }
+        catch (Exception e)   // a folder that cannot be written to, a full disk, a log that cannot be read
         {
             _message = Texts.Say(Phrase.CouldNotSave, e.Message);
         }
@@ -455,16 +459,37 @@ public partial class EventsPage : UserControl, IToolPage, IDisposable
         }
     }
 
-    private List<EventEntry>? ReadAll(EventSource source, EventFilter filter, CancellationToken cancel)
+    // the events are read while they are written, so that a big log is never in memory as a whole
+    private IEnumerable<EventEntry> ReadAll(EventSource source, EventFilter filter, CancellationToken cancel)
     {
         using var reader = _open(source, filter);
-        var all = new List<EventEntry>();
-        while (!reader.Finished && !cancel.IsCancellationRequested)
+        int read = 0;
+        while (!reader.Finished)
         {
-            all.AddRange(reader.ReadPage(500, cancel));
-            Volatile.Write(ref _readSoFar, all.Count);
+            var page = reader.ReadPage(500, cancel);
+            cancel.ThrowIfCancellationRequested();
+            Volatile.Write(ref _readSoFar, read += page.Count);
+            foreach (var entry in page) yield return entry;
         }
-        return cancel.IsCancellationRequested ? null : all;
+    }
+
+    // Writes under a fresh name first (Windows' own export will not write over a file) and only replaces the old file, if any, once
+    // that has succeeded: a stop or a full disk never costs the user the old one
+    private static void WriteThenReplace(string file, Action<string> write)
+    {
+        string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            write(temp);
+            // the Save box already asked to replace the old file; File.Replace does that as one step, so there is never a moment
+            // where neither the old nor the new file is at that path
+            if (File.Exists(file)) File.Replace(temp, file, null);
+            else File.Move(temp, file);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 
     private void ClearEvents()

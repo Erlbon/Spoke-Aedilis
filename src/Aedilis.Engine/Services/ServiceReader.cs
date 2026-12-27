@@ -45,11 +45,20 @@ public static class ServiceReader
                         Convert.ToInt32(service["ProcessId"] ?? 0),
                         service["AcceptStop"] is true,
                         service["AcceptPause"] is true,
-                        needs.TryGetValue(name, out var list) ? list : Array.Empty<string>()));
+                        NeedsOf(name, needs)));
                 }
             }
         }
         return services;
+    }
+
+    /// <summary>What a service needs. For the copy of a service that Windows makes for each signed-in user (WpnUserService_4a9d44) WMI gives
+    /// nothing, and Windows goes by the service it is a copy of.</summary>
+    internal static IReadOnlyList<string> NeedsOf(string name, IReadOnlyDictionary<string, List<string>> needs)
+    {
+        if (needs.TryGetValue(name, out var own)) return own;
+        int cut = name.LastIndexOf('_');
+        return cut > 0 && name[(cut + 1)..].All(char.IsAsciiHexDigit) && needs.TryGetValue(name[..cut], out var original) ? original : [];
     }
 
     /// <summary>WMI's words for a state: Running, Stopped, Start Pending and so on.</summary>

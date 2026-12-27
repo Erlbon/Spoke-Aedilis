@@ -72,7 +72,7 @@ public partial class TasksPage : UserControl, IToolPage
     /// gives made-up answers.</summary>
     public Func<string, Task<int>> Elevate { get; set; } = Elevation.RunAsync;
 
-    /// <summary>The folder for the copy of all tasks that Windows' PowerShell writes: one of this Spoke's own in the temp folder.</summary>
+    /// <summary>The folder for the copy of all tasks that Windows' PowerShell writes: one of this Spoke's own.</summary>
     public string CopyFolder { get; set; } = EventsPage.DefaultCopyFolder;
 
     /// <summary>Reads the tasks out of that copy.</summary>
@@ -141,7 +141,7 @@ public partial class TasksPage : UserControl, IToolPage
     {
         try
         {
-            Directory.CreateDirectory(CopyFolder);
+            EventsPage.MakeCopyFolder(CopyFolder);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -329,6 +329,11 @@ public partial class TasksPage : UserControl, IToolPage
     /// <summary>Turns on the buttons that fit the picked task's state. All are off while something is read or changed.</summary>
     private void UpdateActions()
     {
+        if (_busy || _loading)   // a question that was left open must not start a second change while one runs
+        {
+            Strip.Hide();
+            AskStrip.Hide();
+        }
         var t = Picked;
         bool idle = t != null && !_loading && !_busy;
         RunNowButton.IsEnabled = idle && t!.State == TaskRunState.Ready;
@@ -415,8 +420,9 @@ public partial class TasksPage : UserControl, IToolPage
             Strip.Show(Texts.Say(Phrase.CouldNotSaveCopy, task.Name, e.Message), new StripButton(Texts.Say(Phrase.Close), false, null));
             return;
         }
-        // only a No is certain to have left the task alone; after any other failure the copy may be all that is left of it
-        if (await ChangeAsync(task, () => RightsScripts.DeleteTask(task.Path), Texts.Say(Phrase.TaskDeletedDone, task.Name, file), x => null) == RightsOutcome.Cancelled)
+        // only these are certain to have left the task alone; after any other failure the copy may be all that is left of it
+        if (await ChangeAsync(task, () => RightsScripts.DeleteTask(task.Path, task.Xml), Texts.Say(Phrase.TaskDeletedDone, task.Name, file), x => null)
+            is RightsOutcome.Cancelled or RightsOutcome.TaskChanged)
             TryDelete(file);
     }
 
@@ -474,7 +480,7 @@ public partial class TasksPage : UserControl, IToolPage
         var editing = _editing;
         string xml = editing == null ? TaskXml.Make(form!, User, DateTime.Today) : TaskXml.Edit(editing.Xml, form!, DateTime.Today);
         var document = XDocument.Parse(xml);
-        AskRegister(form!.Path, form.Name, document, create: editing == null, editing == null ? Phrase.CreateTaskQuestion : Phrase.SaveTaskQuestion,
+        AskRegister(form!.Path, form.Name, document, editing?.Xml, editing == null ? Phrase.CreateTaskQuestion : Phrase.SaveTaskQuestion,
             Texts.Say(editing == null ? Phrase.CreateTask : Phrase.SaveChanges), editing == null ? Phrase.TaskCreatedDone : Phrase.TaskSavedDone);
     }
 
@@ -505,18 +511,19 @@ public partial class TasksPage : UserControl, IToolPage
         }
         if (name.Length == 0 || name is "." or "..")
             name = "Task";
-        AskRegister(@"\" + name, name, document, create: true, Phrase.ImportTaskQuestion, Texts.Say(Phrase.ImportTask).TrimEnd('.'), Phrase.TaskImportedDone);
+        AskRegister(@"\" + name, name, document, null, Phrase.ImportTaskQuestion, Texts.Say(Phrase.ImportTask).TrimEnd('.'), Phrase.TaskImportedDone);
     }
 
     /// <summary>Says what the task will run, as whom and when (read out of the very XML that will be sent), and asks Windows once.</summary>
-    private void AskRegister(string path, string name, XDocument document, bool create, Phrase question, string button, Phrase done)
+    /// <param name="replaces">The XML of the task that is edited, as the list held it; none for a new one.</param>
+    private void AskRegister(string path, string name, XDocument document, string? replaces, Phrase question, string button, Phrase done)
     {
         if (TaskXml.Account(document, User) is not { } account)
         {
             AskStrip.Show(Texts.Say(Phrase.ImportAccount, name), OpenToolButtonFor(), new StripButton(Texts.Say(Phrase.Close), false, null));
             return;
         }
-        string script = RightsScripts.RegisterTask(path, document.Root!.ToString(SaveOptions.DisableFormatting), create, account.UserId, account.Logon);
+        string script = RightsScripts.RegisterTask(path, document.Root!.ToString(SaveOptions.DisableFormatting), replaces, account.UserId, account.Logon);
         try
         {
             RightsScripts.CommandLine(script);   // too long for one question to Windows: refused before anything is asked
@@ -612,6 +619,7 @@ public partial class TasksPage : UserControl, IToolPage
         RightsOutcome.AccessDenied => Texts.Say(Phrase.RefusedTaskAccess, name) + " " + Texts.Say(Phrase.WindowsError, code),
         RightsOutcome.NotFound => Texts.Say(Phrase.RefusedTaskGone, name),
         RightsOutcome.TaskDisabled => Texts.Say(Phrase.RefusedTaskDisabled, name),
+        RightsOutcome.TaskChanged => Texts.Say(Phrase.RefusedTaskChanged, name),
         RightsOutcome.AlreadyExists => Texts.Say(Phrase.RefusedTaskExists, name),
         RightsOutcome.NoReason => Texts.Say(Phrase.RefusedTaskNoReason),
         _ => Texts.Say(Phrase.RefusedOther, name, Words(code)),

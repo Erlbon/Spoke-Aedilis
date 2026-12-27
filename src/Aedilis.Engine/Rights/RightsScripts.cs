@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using Aedilis.Engine.Devices;
 using Aedilis.Engine.Services;
@@ -73,10 +74,20 @@ public static class RightsScripts
     // $o is the all-tasks copy's open file, which would keep the folder from being deleted; CopyLog has none
     private const string DropFolder = "}catch{try{$o.Close()}catch{};try{[IO.Directory]::Delete($m,$true)}catch{};throw}";
 
+    // ends the script when the task $t is no longer the one that the page read: saving or deleting it would lose what changed since.
+    // Line ends are left out, because the copy of all tasks holds them as XML does
+    private static string OnlyIfStill(string xml) =>
+        "if([Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($t.Xml.Replace([string][char]13,''))))" +
+        " -cne '" + Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(xml.Replace("\r", "")))) + "'){exit " + RightsOutcomes.TaskChanged + "};";
+
     // the task whose path was given, found from the root folder
     private const string FindTask = "$t=$s.GetFolder($r).GetTask(";
 
     private const string ScTool = "& ([IO.Path]::Combine([Environment]::SystemDirectory,'sc.exe')) config $n 'start=' ";
+    // Stop() of .NET's service class itself stops every running service that needs this one: when one is not among those the user was
+    // shown, the script ends before it has stopped anything
+    private static readonly string OnlyThese =
+        "foreach($n in $l){foreach($c in [ServiceProcess.ServiceController]::new($n).DependentServices){if($c.Status -ne 'Stopped' -and $l -notcontains $c.ServiceName){exit " + RightsOutcomes.OthersStarted + "}}};";
     private const string StopEach =
         "foreach($n in $l){$c=[ServiceProcess.ServiceController]::new($n);if($c.Status -ne 'Stopped'){$c.Stop();$c.WaitForStatus('Stopped','0:0:30')}};";
     // a member that something else has started again is waited for, not started twice (Windows answers 1056 and the chain would stop there)
@@ -88,12 +99,13 @@ public static class RightsScripts
         Head + "$c=[ServiceProcess.ServiceController]::new(" + Data(name) + ");$c.Start();$c.WaitForStatus('Running','0:0:30')" + Tail;
 
     /// <summary>Stops the services in the order given and waits for each. The caller gives the running services that need the one
-    /// to stop first, each before what it needs, and that one last, exactly as the user was shown them.</summary>
-    public static string Stop(IReadOnlyList<string> names) => Head + List(names) + StopEach + Tail;
+    /// to stop first, each before what it needs, and that one last, exactly as the user was shown them. When another service that runs needs
+    /// one of them, nothing is stopped and the script ends with <see cref="RightsOutcomes.OthersStarted"/>.</summary>
+    public static string Stop(IReadOnlyList<string> names) => Head + List(names) + OnlyThese + StopEach + Tail;
 
     /// <summary>Stops the services as <see cref="Stop"/> does, then starts them again in the opposite order.</summary>
     public static string Restart(IReadOnlyList<string> names) =>
-        Head + List(names) + StopEach + "[array]::Reverse($l);" + StartEach + Tail;
+        Head + List(names) + OnlyThese + StopEach + "[array]::Reverse($l);" + StartEach + Tail;
 
     /// <summary>Sets a service's startup type with Windows' own sc.exe, which is the only tool that can set Automatic (delayed start).</summary>
     /// <exception cref="ArgumentException">The name holds a double quote or a control character, which sc.exe's command line cannot carry.</exception>
@@ -150,20 +162,24 @@ public static class RightsScripts
     public static string SetTaskEnabled(string path, bool enabled) =>
         TaskHead + FindTask + Data(path) + ");$t.Enabled=" + (enabled ? "$true" : "$false") + TaskTail;
 
-    /// <summary>Deletes a task. There is no way back from Task Scheduler's side: the page saves the task's XML first.</summary>
-    public static string DeleteTask(string path) =>
+    /// <summary>Deletes a task. There is no way back from Task Scheduler's side: the page saves the task's XML first, and a task that is
+    /// no longer <paramref name="xml"/> is left alone (<see cref="RightsOutcomes.TaskChanged"/>).</summary>
+    public static string DeleteTask(string path, string xml) =>
         TaskHead + "$p=" + Data(path) + ";$i=$p.LastIndexOf($r,[StringComparison]::Ordinal);" +
-        "$s.GetFolder($(if($i -gt 0){$p.Substring(0,$i)}else{$r})).DeleteTask($p.Substring($i+1),0)" + TaskTail;
+        "$f=$s.GetFolder($(if($i -gt 0){$p.Substring(0,$i)}else{$r}));$t=$f.GetTask($p.Substring($i+1));" + OnlyIfStill(xml) +
+        "$f.DeleteTask($p.Substring($i+1),0)" + TaskTail;
 
-    /// <summary>Makes a task from its XML, or, when <paramref name="create"/> is false, replaces the one that is there. The XML travels
+    /// <summary>Makes a task from its XML, or replaces the one that is there when <paramref name="replaces"/> gives its XML as the page
+    /// read it; a task that is no longer that is left alone (<see cref="RightsOutcomes.TaskChanged"/>). The XML travels
     /// compressed on the command line, never in a file that the user could swap between Windows' question and the run; a task that does
     /// not fit is refused with <see cref="RightsTooBigException"/> when the line is made. <paramref name="userId"/> and
     /// <paramref name="logon"/> (3: the signed-in user's session, 5: a service account such as SYSTEM) are what Windows needs besides the XML.
     /// A folder that is not there is made.</summary>
-    public static string RegisterTask(string path, string xml, bool create, string userId, int logon) =>
+    public static string RegisterTask(string path, string xml, string? replaces, string userId, int logon) =>
         TaskHead + Inflater + "$x=(& $z '" + Deflated(xml) + "');$p=" + Data(path) + ";$i=$p.LastIndexOf($r,[StringComparison]::Ordinal);" +
         "$g=$(if($i -gt 0){$p.Substring(0,$i)}else{$r});try{$f=$s.GetFolder($g)}catch{$f=$s.GetFolder($r).CreateFolder($g)};" +
-        "$null=$f.RegisterTask($p.Substring($i+1),$x," + (create ? 2 : 4) + "," + Data(userId) + ",$null," + logon + ",$null)" + TaskTail;
+        (replaces == null ? "" : "$t=$f.GetTask($p.Substring($i+1));" + OnlyIfStill(replaces)) +
+        "$null=$f.RegisterTask($p.Substring($i+1),$x," + (replaces == null ? 2 : 4) + "," + Data(userId) + ",$null," + logon + ",$null)" + TaskTail;
 
     /// <summary>Writes every task of this PC, the ones that only an administrator may see too, into a new XML file that the Spoke reads
     /// without rights: a <c>&lt;Tasks&gt;</c> with a <c>&lt;T&gt;</c> for each, holding in this order the path, state number, last run, last result,
@@ -198,7 +214,7 @@ public static class RightsScripts
 
     /// <summary>Removes a device (Device Manager's Uninstall device) and, when <paramref name="driverPackage"/> is given, then deletes that
     /// package from the driver store, which Windows refuses while another device uses it: the device stays removed and the script ends
-    /// with <see cref="RightsOutcomes.DriverPackageKept"/>. A restart that Windows asks for (3010) is the exit code when all else worked.</summary>
+    /// with <see cref="RightsOutcomes.DriverPackageKept"/>, or <see cref="RightsOutcomes.DriverPackageKeptRestart"/>. A restart that Windows asks for (3010) is the exit code when all else worked.</summary>
     /// <exception cref="ArgumentException">As for <see cref="SetDeviceEnabled"/>, or the package is not a name such as oem12.inf.</exception>
     public static string UninstallDevice(string instanceId, string? driverPackage)
     {
@@ -206,7 +222,7 @@ public static class RightsScripts
         if (driverPackage != null && !DeviceEntry.IsOwnPackage(driverPackage))
             throw new ArgumentException("Only a package that was added to the driver store (oem12.inf) can be deleted.", nameof(driverPackage));
         string delete = driverPackage == null ? "" :
-            "$o=& $p '/delete-driver' " + Data(driverPackage) + ";$f=$LASTEXITCODE;if($f -ne 0 -and $f -ne 3010){exit " + RightsOutcomes.DriverPackageKept + "};$e=[Math]::Max($e,$f);";
+            "$o=& $p '/delete-driver' " + Data(driverPackage) + ";$f=$LASTEXITCODE;if($f -ne 0 -and $f -ne 3010){if($e -eq 3010){exit " + RightsOutcomes.DriverPackageKeptRestart + "};exit " + RightsOutcomes.DriverPackageKept + "};$e=[Math]::Max($e,$f);";
         return DeviceHead + "$n=" + Data(instanceId) + ";$o=& $p '/remove-device' $n;$e=$LASTEXITCODE;if($e -ne 0 -and $e -ne 3010){exit $e};" + delete + "exit $e" + Tail;
     }
 

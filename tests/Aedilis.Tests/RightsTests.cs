@@ -40,10 +40,10 @@ public class RightsTests
         (n => RightsScripts.EndTask(n), false),
         (n => RightsScripts.SetTaskEnabled(n, true), false),
         (n => RightsScripts.SetTaskEnabled(n, false), false),
-        (n => RightsScripts.DeleteTask(n), false),
+        (n => RightsScripts.DeleteTask(n, "<Task />"), false),
         (n => RightsScripts.ListAllTasks(n, UserSid), false),
-        (n => RightsScripts.RegisterTask(n, "<Task />", true, "SYSTEM", 5), false),
-        (n => RightsScripts.RegisterTask(@"\x", "<Task />", false, n, 3), false),
+        (n => RightsScripts.RegisterTask(n, "<Task />", null, "SYSTEM", 5), false),
+        (n => RightsScripts.RegisterTask(@"\x", "<Task />", "<Task />", n, 3), false),
         (n => RightsScripts.SetStartup(n, StartKind.Automatic), true),
         (n => RightsScripts.SetStartup(n, StartKind.AutomaticDelayed), true),
         (n => RightsScripts.SetStartup(n, StartKind.Manual), true),
@@ -216,7 +216,7 @@ public class RightsTests
         string path = @"\" + new string('é', 238);   // a task's folder and name together: Windows allows 238 characters
         foreach (string script in new[]
                  {
-                     RightsScripts.RunTask(path), RightsScripts.EndTask(path), RightsScripts.SetTaskEnabled(path, false), RightsScripts.DeleteTask(path),
+                     RightsScripts.RunTask(path), RightsScripts.EndTask(path), RightsScripts.SetTaskEnabled(path, false), RightsScripts.DeleteTask(path, "<Task />"),
                      RightsScripts.ListAllTasks(Guid.NewGuid().ToString("N"), UserSid),
                  })
             Assert.True(RightsScripts.CommandLine(script).Length <= RightsScripts.MaxCommandLine, script.Length.ToString());
@@ -297,8 +297,31 @@ public class RightsTests
         Assert.Equal(2, RunPlain(RightsScripts.RunTask(task)));
         Assert.Equal(2, RunPlain(RightsScripts.EndTask(task)));
         Assert.Equal(2, RunPlain(RightsScripts.SetTaskEnabled(task, false)));
-        Assert.Equal(2, RunPlain(RightsScripts.DeleteTask(task)));
-        Assert.Equal(2, RunPlain(RightsScripts.DeleteTask(@"\" + Ghost + @"folder\task")));
+        Assert.Equal(2, RunPlain(RightsScripts.DeleteTask(task, "<Task />")));
+        Assert.Equal(2, RunPlain(RightsScripts.DeleteTask(@"\" + Ghost + @"folder\task", "<Task />")));
+    }
+
+    [Fact]
+    public void A_task_that_has_changed_since_it_was_read_is_not_deleted_or_written_over()
+    {
+        // a task of this PC is only looked at: the test takes the two calls that change something out before it runs the scripts
+        var task = Aedilis.Engine.Tasks.TaskReader.Read().First(t => t.Xml.Contains("\r\n") && t.Xml.Length < 3000);
+        string Without(string script, string call)
+        {
+            Assert.Equal(1, Regex.Count(script, Regex.Escape(call)));
+            string cut = script.Replace(call, "exit 0");
+            Assert.DoesNotContain(".DeleteTask(", cut);
+            Assert.DoesNotContain(".RegisterTask(", cut);
+            return cut;
+        }
+        int Delete(string xml) => Run(Without(RightsScripts.DeleteTask(task.Path, xml), "$f.DeleteTask($p.Substring($i+1),0)"), null);
+        string edit = RightsScripts.RegisterTask(task.Path, "<Task />", task.Xml + " ", "SYSTEM", 5);
+        string register = Regex.Match(edit, @"\$null=\$f\.RegisterTask\(.*?,\$null\)(?=\})").Value;
+
+        Assert.Equal(0, Delete(task.Xml));
+        Assert.Equal(0, Delete(task.Xml.Replace("\r\n", "\n")));   // as the copy of all tasks holds it
+        Assert.Equal(RightsOutcomes.TaskChanged, Delete(task.Xml.Replace("<Task ", "<Task  ")));
+        Assert.Equal(RightsOutcomes.TaskChanged, Run(Without(edit, register), null));
     }
 
     [Fact]
@@ -479,23 +502,36 @@ public class RightsTests
         Assert.Equal(["Stop Fake-A", "Stop Fake-B", "Start Fake-B"], calls);
     }
 
+    [Fact]
+    public void Nothing_is_stopped_when_a_running_service_that_was_not_named_needs_one_of_them()
+    {
+        // Windows' class would stop Fake-C with it, and the restart would never start it again
+        var (exit, calls) = RunRestartAgainstFakes(["Fake-A", "Fake-B"], "", runningToo: "Fake-C");
+
+        Assert.Equal(RightsOutcomes.OthersStarted, exit);
+        Assert.Empty(calls);
+    }
+
     // Runs the restart script as it is, in Windows PowerShell with no window, but with the service class replaced by a fake that holds
     // the state of each service in a table and writes one line for each call. Nothing of this PC's services is touched: the text is
     // checked for the real class before it runs. The calls returned are the Stop and Start the script made; waiting changes nothing here.
-    private static (int Exit, List<string> Calls) RunRestartAgainstFakes(string[] names, string afterStart)
+    private static (int Exit, List<string> Calls) RunRestartAgainstFakes(string[] names, string afterStart, string? runningToo = null)
     {
         const string real = "[ServiceProcess.ServiceController]::new($n)";
         string script = RightsScripts.Restart(names);
-        Assert.Equal(2, (script.Length - script.Replace(real, "").Length) / real.Length);
+        Assert.Equal(3, (script.Length - script.Replace(real, "").Length) / real.Length);
         string fakeScript = script.Replace(real, "(New-Fake $n)");
         Assert.DoesNotContain("ServiceController", fakeScript);
 
         string states = string.Join(";", names.Select(n => $"'{n}'='Running'"));
+        // the last service is needed by the ones before it, and by the one that was not named
+        string needing = string.Join(",", names.SkipLast(1).Append(runningToo).OfType<string>().Select(n => $"@{{ServiceName='{n}';Status='Running'}}"));
         string prelude = $$"""
             $global:st=@{ {{states}} };
             function New-Fake($n){
               $o=New-Object PSObject -Property @{N=$n};
               $o|Add-Member ScriptProperty Status {$global:st[$this.N]};
+              $o|Add-Member NoteProperty DependentServices $(if($n -eq '{{names[^1]}}'){@({{needing}})}else{@()});
               $o|Add-Member ScriptMethod Stop {'Stop '+$this.N;$global:st[$this.N]='Stopped'};
               $o|Add-Member ScriptMethod Start {'Start '+$this.N;$global:st[$this.N]='Running';$n=$this.N; {{afterStart}} };
               $o|Add-Member ScriptMethod WaitForStatus {param($w,$t)};

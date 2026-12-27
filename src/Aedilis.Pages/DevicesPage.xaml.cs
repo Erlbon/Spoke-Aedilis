@@ -255,7 +255,7 @@ public partial class DevicesPage : UserControl, IToolPage
         }
         bool read = await ReadAsync();
         string said = outcome == RightsOutcome.DriverPackageKept ? kept! : done;
-        if (outcome == RightsOutcome.RestartNeeded) said += " " + Texts.Say(Phrase.NeedsRestart);
+        if (code is RightsOutcomes.RestartNeeded or RightsOutcomes.DriverPackageKeptRestart) said += " " + Texts.Say(Phrase.NeedsRestart);
         else if (read && check is { } c && _all.FirstOrDefault(d => d.InstanceId == c.Id) is { } now && !c.Worked(now)) said = Texts.Say(Phrase.DeviceNotChanged, name);
         Status.End(said + (read ? "" : " " + Status.Text));
     }

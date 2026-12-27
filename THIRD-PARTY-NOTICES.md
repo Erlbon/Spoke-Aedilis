@@ -31,6 +31,14 @@ Each of the three packages also carries Microsoft's general `THIRD-PARTY-NOTICES
 in all three, which were compared). It is provided by Microsoft for information only, and was not checked line by line
 against these three libraries.
 
+## .NET, in the large download only
+
+The zip whose name does not end in `-net10` includes the .NET 10 runtime and Windows Presentation Foundation (the packages
+`Microsoft.NETCore.App.Runtime.win-x64` and `Microsoft.WindowsDesktop.App.Runtime.win-x64`), unchanged. Both are under the MIT License,
+copyright © .NET Foundation and Contributors. `pack.ps1` puts the runtime's own licence and its list of other people's code beside the
+program, as `DotNet-LICENSE.txt` and `DotNet-THIRD-PARTY-NOTICES.txt`. The second package (version 10.0.16, looked at on
+27 Dec 2026) has the same licence and no such list.
+
 ## Under the SIL Open Font License 1.1
 
 | Font | Files | Copyright |

@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace Aedilis.Engine.RegistryData;
 
@@ -106,6 +108,23 @@ public sealed class RegistryReader : IRegistryExact
         }
     }
 
+    // .NET's own registry class always goes on to the key that a link points to
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegOpenKeyExW(SafeRegistryHandle key, string name, int options, int access, out SafeRegistryHandle opened);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegQueryValueExW(SafeRegistryHandle key, string name, IntPtr reserved, out int type, IntPtr data, IntPtr size);
+
+    public bool IsLink(string path)
+    {
+        const int openLink = 8, queryValue = 1, link = 6;   // REG_OPTION_OPEN_LINK, KEY_QUERY_VALUE, REG_LINK
+        int cut = path.IndexOf('\\');
+        if (cut < 0) return false;
+        using var hive = Hive(path[..cut]);
+        if (RegOpenKeyExW(hive.Handle, path[(cut + 1)..], openLink, queryValue, out var key) != 0) return false;   // not there, or closed: Readable says so
+        using (key) return RegQueryValueExW(key, "SymbolicLinkValue", IntPtr.Zero, out int type, IntPtr.Zero, IntPtr.Zero) == 0 && type == link;
+    }
+
     public IReadOnlyList<RegValue> ValuesOf(string path)
     {
         try
@@ -193,17 +212,18 @@ public sealed class RegistryReader : IRegistryExact
     private static RegistryKey? Open(string path)
     {
         int cut = path.IndexOf('\\');
-        string hive = cut < 0 ? path : path[..cut];
-        var root = RegistryKey.OpenBaseKey(hive switch
-        {
-            "HKEY_CLASSES_ROOT" => RegistryHive.ClassesRoot,
-            "HKEY_CURRENT_USER" => RegistryHive.CurrentUser,
-            "HKEY_LOCAL_MACHINE" => RegistryHive.LocalMachine,
-            "HKEY_USERS" => RegistryHive.Users,
-            _ => RegistryHive.CurrentConfig,
-        }, RegistryView.Default);
+        var root = Hive(cut < 0 ? path : path[..cut]);
         return cut < 0 ? root : root.OpenSubKey(path[(cut + 1)..], false);
     }
+
+    private static RegistryKey Hive(string name) => RegistryKey.OpenBaseKey(name switch
+    {
+        "HKEY_CLASSES_ROOT" => RegistryHive.ClassesRoot,
+        "HKEY_CURRENT_USER" => RegistryHive.CurrentUser,
+        "HKEY_LOCAL_MACHINE" => RegistryHive.LocalMachine,
+        "HKEY_USERS" => RegistryHive.Users,
+        _ => RegistryHive.CurrentConfig,
+    }, RegistryView.Default);
 
     private static RegistryValueEntry Read(RegistryKey key, string name)
     {

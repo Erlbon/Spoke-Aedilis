@@ -36,6 +36,10 @@ internal sealed class FakeRegistry : IRegistryExact
 
     public bool Readable(string path) => !Closed.Contains(path);
 
+    public HashSet<string> Links { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool IsLink(string path) => Links.Contains(path);
+
     public IReadOnlyList<RegValue> ValuesOf(string path) => _exact.TryGetValue(path, out var v) ? v : [];
 
     public IReadOnlyList<string> SubKeys(string path) => Children(path).Select(c => c.Name).ToList();
@@ -385,12 +389,18 @@ public class RegistryTests
         Assert.Contains(new DeleteValue(Tool, "Old"), ops);
         Assert.Equal(new DeleteKey(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Gone"), ops[^1]);
         Assert.Single(RegFile.Parse("REGEDIT4\r\n[HKEY_CURRENT_USER\\Software\\x]\r\n"));
+
+        // the text ends at its own closing quote: the comment behind it is not a part of the value
+        var commented = RegFile.Parse("Windows Registry Editor Version 5.00\r\n[HKLM\\SOFTWARE\\Contoso\\Tool]\r\n\"a\"=\"say \\\"x\\\"\" ; the \"old\" one\r\n");
+        Assert.Equal(Seen(Str("a", "say \"x\"")), Seen(commented.OfType<SetValue>().Single().Value));
     }
 
     [Theory]
     [InlineData("[HKEY_CURRENT_USER\\Software\\x]\r\n", 1)]
     [InlineData("Windows Registry Editor Version 5.00\r\n\"v\"=\"x\"\r\n", 2)]
     [InlineData("Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\Software\\x]\r\n\"v\"=dword:12\r\n", 3)]
+    [InlineData("Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\Software\\x]\r\n\"v\"=\"x\" y\r\n", 3)]
+    [InlineData("Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\Software\\x]\r\n\"v\"=\"x\r\n", 3)]
     [InlineData("Windows Registry Editor Version 5.00\r\n[Elsewhere\\x]\r\n", 2)]
     [InlineData("Windows Registry Editor Version 5.00\r\n[-HKEY_CURRENT_USER]\r\n", 2)]
     [InlineData("Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\x]\r\n\"v\"=hex:zz\r\n", 3)]
@@ -418,11 +428,29 @@ public class RegistryTests
         Assert.Equal(PlanProblem.TooBig, RegistryChange.Plan([new DeleteKey(Tool)], big).Problem);
         Assert.Equal(PlanProblem.ProtectedKey, RegistryChange.Plan([new DeleteKey(@"HKEY_LOCAL_MACHINE\SOFTWARE")], WithExact()).Problem);
         Assert.Equal(PlanProblem.ProtectedKey, RegistryChange.Plan([new CopyKey(Tool, @"HKEY_LOCAL_MACHINE\Elsewhere")], WithExact()).Problem);
+        Assert.Equal(PlanProblem.ProtectedKey, RegistryChange.Plan([new DeleteKey(@"HKEY_LOCAL_MACHINE\SYSTEM\Select")], WithExact()).Problem);   // Windows needs it to start
+        Assert.Equal(PlanProblem.ClassesRoot, RegistryChange.Plan([new CreateKey(@"HKEY_CLASSES_ROOT\.txt\x")], WithExact()).Problem);
         var odd = WithExact().Exact(OtherKey, new RegValue("res", 8, [1]));
         Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new DeleteKey(OtherKey)], odd).Problem);
         Assert.Equal(PlanProblem.UnsupportedType, RegistryChange.Plan([new SetValue(Tool, new RegValue("x", 8, [1]))], WithExact()).Problem);
         Assert.Null(RegistryChange.Export(Tool, big, out var why));
         Assert.Equal(PlanProblem.TooBig, why);
+    }
+
+    [Fact]
+    public void A_key_that_is_a_link_or_holds_one_is_never_deleted_or_renamed_because_the_key_it_points_to_would_be_emptied()
+    {
+        var linked = WithExact();
+        linked.Links.Add(OtherKey + @"\Deeper");
+        Assert.Equal(PlanProblem.Link, RegistryChange.Plan([new DeleteKey(OtherKey + @"\Deeper")], linked).Problem);
+        Assert.Equal(PlanProblem.Link, RegistryChange.Plan([new DeleteKey(OtherKey)], linked).Problem);
+        Assert.Equal(PlanProblem.Link, RegistryChange.Plan([new CopyKey(OtherKey, OtherKey + "2"), new DeleteKey(OtherKey)], linked).Problem);
+        Assert.Equal(PlanProblem.None, RegistryChange.Plan([new DeleteKey(Tool)], linked).Problem);
+
+        var windows = new RegistryReader();   // links that every Windows has
+        Assert.True(windows.IsLink(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet"));
+        Assert.True(windows.IsLink(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Hardware Profiles\Current"));
+        Assert.False(windows.IsLink(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services"));
     }
 
     [Fact]
@@ -447,6 +475,7 @@ public class RegistryTests
         var now = WithExact().Key(@"HKEY_CURRENT_USER\Software\Contoso");
         Assert.Equal(PlanProblem.MixedHome, RegistryChange.Plan([new CreateKey(@"HKEY_CURRENT_USER\Software\x"), new CreateKey(Tool + @"\x")], now).Problem);
         Assert.Equal(PlanProblem.None, RegistryChange.Plan([new CreateKey(@"HKEY_CURRENT_USER\Software\x"), new CreateKey(@"HKEY_CURRENT_USER\Software\y")], now).Problem);
+        Assert.Equal(PlanProblem.MixedHome, RegistryChange.Plan([new SetValue("HKEY_CURRENT_USER", Dword("a", 1)), new CreateKey(Tool + @"\x")], now).Problem);   // the hive itself
     }
 
     [Fact]
@@ -491,6 +520,7 @@ public class RegistryTests
         Assert.False(RegistryChange.NeedsRights([new SetValue(@"HKEY_CURRENT_USER\Software\x", Dword("a", 1)), new DeleteKey(@"hkey_current_user\Software\y")]));
         Assert.True(RegistryChange.NeedsRights([new SetValue(@"HKEY_CURRENT_USER\Software\x", Dword("a", 1)), new CreateKey(Tool)]));
         Assert.True(RegistryChange.NeedsRights([new CopyKey(@"HKEY_CURRENT_USER\Software\x", @"HKEY_CURRENT_USER\SoftwareElse\y")]) == false);
+        Assert.False(RegistryChange.NeedsRights([new SetValue("HKEY_CURRENT_USER", Dword("a", 1))]));
         Assert.True(RegistryChange.NeedsRights([new DeleteKey(@"HKEY_CURRENT_USERS\Software\x")]));
     }
 
@@ -699,6 +729,46 @@ public class RegistryTests
         Assert.Equal(["K"], Lines(Assert.Single(e.Elevated)).Select(l => l[0]));
         Assert.Contains("[" + OtherKey + "]", File.ReadAllText(Assert.Single(e.Copies)));
         Assert.Equal(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso", e.Page.Picked);   // the parent is picked, because the key is gone
+    });
+
+    [Fact]
+    public Task A_copy_that_only_Registry_Editor_can_put_back_is_said_so_before_the_change_and_after_it() => UiThread.Run(async () =>
+    {
+        byte[] noise = new byte[7000];
+        new Random(7).NextBytes(noise);
+        using var e = new Edits(WithExact().Exact(OtherKey, new RegValue("Big", RegValue.Binary, noise)));
+        e.Page.Settings.RegistryBackupFolder = e.Backups;
+        await e.Go(OtherKey);
+        PageActions.Click(e.Page.DeleteKeyButton);
+        await e.Page.Changed;
+        Assert.Contains("cannot import this copy again itself", e.Page.Strip.Text);
+
+        PageActions.Click(e.Page.Strip.ShownButtons[0]);
+        await e.Page.Changed;
+        Assert.Contains("cannot import this copy again itself", e.Page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_question_that_was_left_open_goes_when_another_change_starts() => UiThread.Run(async () =>
+    {
+        using var e = new Edits();
+        e.Page.Settings.RegistryBackupFolder = e.Backups;
+        await e.Go(Tool);
+        PageActions.Click(e.Page.NewValueButton);
+        e.Page.FormName.Text = "Fresh";
+        PageActions.Click(e.Page.DeleteKeyButton);
+        await e.Page.Changed;
+        Assert.True(e.Page.Strip.IsOpen);
+        var answer = new TaskCompletionSource<int>();
+        e.Page.Elevate = _ => answer.Task;
+
+        PageActions.Click(e.Page.FormSaveButton);
+        await Until(() => e.Page.Status.Waiting);
+
+        Assert.False(e.Page.Strip.IsOpen);
+        Assert.False(e.Page.FormSaveButton.IsEnabled);
+        answer.SetResult(0);
+        await e.Page.Changed;
     });
 
     [Fact]

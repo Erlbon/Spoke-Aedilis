@@ -166,6 +166,17 @@ public class SingleInstanceTests
     }
 
     [Fact]
+    public void A_message_to_a_window_that_is_stuck_is_not_delivered_and_that_is_said()
+    {
+        using var first = new SingleInstance(Name());
+        using var stuck = new ManualResetEventSlim();
+        first.Listen(_ => stuck.Wait());
+
+        Assert.False(first.Send("events", waitMilliseconds: 500));
+        stuck.Set();
+    }
+
+    [Fact]
     public void A_pipe_that_Windows_will_not_let_this_user_open_is_not_delivered_to_and_does_not_throw()
     {
         using var alone = new SingleInstance(Name());
@@ -175,6 +186,23 @@ public class SingleInstanceTests
             PipeOptions.None, 0, 0, security);
 
         Assert.False(alone.Send("events", waitMilliseconds: 200));
+    }
+
+    [Fact]
+    public async Task While_another_program_holds_the_pipe_the_first_one_keeps_trying_and_hears_once_it_is_free()
+    {
+        using var first = new SingleInstance(Name());
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Deny));
+        var heard = new TaskCompletionSource<string>();
+        using (NamedPipeServerStreamAcl.Create(first.PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None, 0, 0, security))
+        {
+            first.Listen(message => heard.TrySetResult(message));
+            await Task.Delay(300);
+        }
+
+        Assert.True(first.Send("events", waitMilliseconds: 5000));
+        Assert.Equal("events", await heard.Task.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
     [Fact]

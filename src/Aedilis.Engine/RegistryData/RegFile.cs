@@ -183,13 +183,15 @@ public static class RegFile
     {
         if (data.StartsWith('"'))
         {
-            if (data.Length < 2 || !data.EndsWith('"')) throw new RegFileException(number, "A text value ends with a quote.");
             var sb = new StringBuilder();
-            for (int i = 1; i < data.Length - 1; i++)
+            int i = 1;
+            for (; i < data.Length && data[i] != '"'; i++)
             {
-                if (data[i] == '\\' && i + 1 < data.Length - 1) i++;
+                if (data[i] == '\\' && i + 1 < data.Length) i++;
                 sb.Append(data[i]);
             }
+            if (i >= data.Length) throw new RegFileException(number, "A text value ends with a quote.");
+            if (data[(i + 1)..].TrimStart() is { Length: > 0 } rest && rest[0] != ';') throw new RegFileException(number, "Only a comment can follow a text value.");
             bytes = Encoding.Unicode.GetBytes(sb + "\0");
             return RegValue.String;
         }

@@ -1,18 +1,18 @@
 using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
-using System.Text;
+using System.IO;
 
 namespace Aedilis.Engine.Events;
 
 public static class EventExport
 {
-    /// <summary>The events as CSV with a header line, in the order given.</summary>
-    public static string ToCsv(IEnumerable<EventEntry> entries)
+    /// <summary>Writes the events as CSV with a header line, in the order given, one at a time.</summary>
+    public static void WriteCsv(TextWriter to, IEnumerable<EventEntry> entries)
     {
-        var csv = new StringBuilder(Csv.Line("Level", "Time", "Source", "ID", "Log", "Computer", "Message"));
+        to.Write(Csv.Line("Level", "Time", "Source", "ID", "Log", "Computer", "Message"));
         foreach (var e in entries)
         {
-            csv.Append(Csv.Line(
+            to.Write(Csv.Line(
                 e.Severity.ToString(),
                 e.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
                 e.Source,
@@ -21,12 +21,15 @@ public static class EventExport
                 e.Computer,
                 e.Message));
         }
-        return csv.ToString();
     }
 
-    /// <summary>The events as one XML document: Windows' own XML of each event inside an Events element.</summary>
-    public static string ToXml(IEnumerable<EventEntry> entries) =>
-        "<Events>\r\n" + string.Concat(entries.Select(e => e.Xml + "\r\n")) + "</Events>\r\n";
+    /// <summary>Writes the events as one XML document, one at a time: Windows' own XML of each event inside an Events element.</summary>
+    public static void WriteXml(TextWriter to, IEnumerable<EventEntry> entries)
+    {
+        to.Write("<Events>\r\n");
+        foreach (var e in entries) to.Write(e.Xml + "\r\n");
+        to.Write("</Events>\r\n");
+    }
 
     /// <summary>Saves the events that match the filter's levels, time and sources as an .evtx file, which Windows' own Event
     /// Viewer can open. The words in the text are not applied. Windows will not overwrite an existing file.</summary>

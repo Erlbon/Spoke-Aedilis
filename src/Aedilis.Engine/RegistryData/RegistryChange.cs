@@ -1,3 +1,5 @@
+using Aedilis.Engine.Rights;
+
 namespace Aedilis.Engine.RegistryData;
 
 /// <summary>The registry as it is now, exactly (values as bytes), for counting what a change touches and for the backup of it.</summary>
@@ -7,6 +9,9 @@ public interface IRegistryExact : IRegistryView
 
     /// <summary>Whether this program may read the key (a key that is not there counts as readable).</summary>
     bool Readable(string path);
+
+    /// <summary>Whether the key is a link: what is read or deleted through it is the key it points to.</summary>
+    bool IsLink(string path);
 
     /// <summary>The owner and the permissions of a key, or null when Windows keeps them closed to this program.</summary>
     KeyPermissions? PermissionsOf(string path);
@@ -31,8 +36,12 @@ public enum PlanProblem
     UnsupportedType,
     /// <summary>A key or value name with a control character in it, which the text for the script cannot carry.</summary>
     UnsupportedName,
-    /// <summary>A key right below a hive: deleting or copying it is left to Registry Editor.</summary>
+    /// <summary>A key of <see cref="RegistryChange.Protected"/>: deleting or copying it is left to Registry Editor.</summary>
     ProtectedKey,
+    /// <summary>A key to delete or copy is a link, or holds one: the key it points to, somewhere else, would be emptied.</summary>
+    Link,
+    /// <summary>A change in HKEY_CLASSES_ROOT: it is a mix of the PC's keys and the keys of the account that looks, which with rights may be another one.</summary>
+    ClassesRoot,
     /// <summary>A key that Windows keeps closed to this program: what is in it cannot be counted or copied first.</summary>
     Unreadable,
     /// <summary>One change in HKEY_CURRENT_USER and others elsewhere: the whole script would run with rights, and Windows may run it as another account.</summary>
@@ -54,9 +63,14 @@ public static class RegistryChange
     public static bool NeedsRights(IEnumerable<RegOp> ops) =>
         ops.Any(o => !InHome(o.Key) || (o is CopyKey c && !InHome(c.To)));
 
-    private static bool InHome(string key) => key.StartsWith(Home + "\\", StringComparison.OrdinalIgnoreCase);
+    private static bool InHome(string key) => HiveOf(key).Equals(Home, StringComparison.OrdinalIgnoreCase);
 
-    private static int Depth(string key) => key.Split('\\').Length - 1;
+    private static string HiveOf(string key) => key.Split('\\')[0];
+
+    /// <summary>A key that is never deleted or renamed here: a hive, a key right below one, and a key right below
+    /// HKEY_LOCAL_MACHINE\SYSTEM (Select, Setup), which Windows needs to start.</summary>
+    public static bool Protected(string key) =>
+        key.Count(c => c == '\\') is var depth && (depth < 2 || (depth == 2 && key.StartsWith(@"HKEY_LOCAL_MACHINE\SYSTEM\", StringComparison.OrdinalIgnoreCase)));
 
     public static RegPlan Plan(IReadOnlyList<RegOp> ops, IRegistryExact now)
     {
@@ -70,6 +84,8 @@ public static class RegistryChange
             if (problem == PlanProblem.None) problem = why;
         }
 
+        if (ops.Any(o => HiveOf(o.Key).Equals("HKEY_CLASSES_ROOT", StringComparison.OrdinalIgnoreCase))) Refuse(PlanProblem.ClassesRoot);
+
         // a key that Windows keeps closed to this program cannot be counted or copied first: the change is left to Registry Editor
         bool Counted(string key, out int keys, out int vals)
         {
@@ -79,6 +95,11 @@ public static class RegistryChange
             {
                 string at = open.Pop();
                 keys++;
+                if (now.IsLink(at))
+                {
+                    Refuse(PlanProblem.Link);
+                    continue;
+                }
                 if (!now.Readable(at)) Refuse(PlanProblem.Unreadable);
                 var held = now.ValuesOf(at);
                 vals += held.Count;
@@ -123,7 +144,7 @@ public static class RegistryChange
                     }
                     break;
                 case DeleteKey k:
-                    if (Depth(k.Key) < 2) Refuse(PlanProblem.ProtectedKey);
+                    if (Protected(k.Key)) Refuse(PlanProblem.ProtectedKey);
                     if (now.KeyExists(k.Key))
                     {
                         if (!Counted(k.Key, out int keys, out int vals)) Refuse(PlanProblem.TooBig);
@@ -132,7 +153,7 @@ public static class RegistryChange
                     }
                     break;
                 case CopyKey p:
-                    if (Depth(p.Key) < 2 || Depth(p.To) < 2) Refuse(PlanProblem.ProtectedKey);
+                    if (Protected(p.Key) || Protected(p.To)) Refuse(PlanProblem.ProtectedKey);
                     if (now.KeyExists(p.Key))
                     {
                         if (!Counted(p.Key, out int keys, out int vals)) Refuse(PlanProblem.TooBig);
@@ -144,7 +165,7 @@ public static class RegistryChange
         }
         // Windows' question may be answered with another account's: its HKEY_CURRENT_USER is not the one that was counted and copied
         if (NeedsRights(ops) && ops.Any(o => InHome(o.Key))) Refuse(PlanProblem.MixedHome);
-        var hives = ops.SelectMany(o => o is CopyKey c ? new[] { o.Key, c.To } : [o.Key]).Select(k => k.Split('\\')[0]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var hives = ops.SelectMany(o => o is CopyKey c ? new[] { o.Key, c.To } : [o.Key]).Select(HiveOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return new RegPlan(ops, adds, changes, deletes, hives, problem);
     }
 
@@ -185,6 +206,21 @@ public static class RegistryChange
             }
         }
         return keep.Count == 0 ? null : RegFile.Write(keep.Select(k => (k.Key, (IReadOnlyList<RegValue>)k.Value.Values.ToList())));
+    }
+
+    /// <summary>Whether this program can itself put back a copy that <see cref="Backup"/> made: a big one does not fit in one question to
+    /// Windows, and a name with a control character does not get through.</summary>
+    public static bool CanImport(string copy)
+    {
+        try
+        {
+            RightsScripts.CommandLine(RightsScripts.ChangeRegistry(ScriptText(RegFile.Parse(copy))));
+            return true;
+        }
+        catch (Exception e) when (e is RightsTooBigException or RegFileException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The .reg text of a key with everything below it, or null with the reason: more than <see cref="MostItems"/> keys and
@@ -230,7 +266,7 @@ public static class RegistryChange
     public static string ScriptText(IReadOnlyList<RegOp> ops)
     {
         if (ops.SelectMany(Names).Any(HasControl)) throw new ArgumentException("A name holds a control character.", nameof(ops));
-        string Hive(string key) => key.Split('\\')[0].ToUpperInvariant() switch
+        string Hive(string key) => HiveOf(key).ToUpperInvariant() switch
         {
             "HKEY_CLASSES_ROOT" => "ClassesRoot",
             "HKEY_CURRENT_USER" => "CurrentUser",

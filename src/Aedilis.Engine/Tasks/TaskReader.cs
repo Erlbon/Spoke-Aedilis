@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Win32;
 
@@ -29,10 +30,10 @@ public static class TaskReader
         foreach (var task in XDocument.Load(file).Root!.Elements("T"))
         {
             string[] v = task.Elements("v").Select(e => e.Value).ToArray();
-            var document = XDocument.Parse(v[9]);
+            var (triggers, actions) = Read(v[9]);
             tasks.Add(new TaskEntry(
                 v[0], (TaskRunState)int.Parse(v[1]), Date(v[2]), int.Parse(v[3]), Date(v[4]), v[5], v[6], v[7],
-                v[8] == HighestRights.ToString(), TaskDefinition.Triggers(document), TaskDefinition.Actions(document, ClassName), v[9]));
+                v[8] == HighestRights.ToString(), triggers, actions, v[9]));
         }
         return tasks;
     }
@@ -58,7 +59,7 @@ public static class TaskReader
     private static TaskEntry ReadTask(dynamic task)
     {
         string xml = task.Xml;
-        var document = XDocument.Parse(xml);
+        var (triggers, actions) = Read(xml);
         dynamic definition = task.Definition;
         dynamic about = definition.RegistrationInfo;   // unlike the XML, it gives the texts that a task keeps in a .dll
         dynamic principal = definition.Principal;
@@ -73,9 +74,23 @@ public static class TaskReader
             (string?)about.Author ?? "",
             account.Length > 0 ? account : (string?)principal.GroupId ?? "",
             (int)principal.RunLevel == HighestRights,
-            TaskDefinition.Triggers(document),
-            TaskDefinition.Actions(document, ClassName),
+            triggers,
+            actions,
             xml);
+    }
+
+    // one task with odd XML stays in the list, with what was wrong in place of its triggers and actions, and does not cost the user all the others
+    private static (IReadOnlyList<TaskTrigger>, IReadOnlyList<TaskAction>) Read(string xml)
+    {
+        try
+        {
+            var document = XDocument.Parse(xml);
+            return (TaskDefinition.Triggers(document), TaskDefinition.Actions(document, ClassName));
+        }
+        catch (Exception e) when (e is XmlException or FormatException or ArgumentException or OverflowException)
+        {
+            return ([new TaskTrigger(TriggerKind.Other) { Detail = e.Message }], [new TaskAction(false, "? " + e.Message)]);
+        }
     }
 
     /// <summary>Task Scheduler gives a day in 1899 or 1999 for "never".</summary>

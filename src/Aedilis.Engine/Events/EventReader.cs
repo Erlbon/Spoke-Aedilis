@@ -1,4 +1,5 @@
 using System.Diagnostics.Eventing.Reader;
+using System.Xml.Linq;
 
 namespace Aedilis.Engine.Events;
 
@@ -10,7 +11,7 @@ public interface IEventPages : IDisposable
     bool Finished { get; }
 
     /// <summary>The next events, at most <paramref name="count"/> of them. Fewer means the log ended, or that <paramref name="cancel"/>
-    /// ended the page early: it then holds what was read so far, and the next page goes on after those.</summary>
+    /// or an error in the log (which the next page then meets again) ended the page early: it then holds what was read so far, and the next page goes on after those.</summary>
     IReadOnlyList<EventEntry> ReadPage(int count, CancellationToken cancel = default);
 }
 
@@ -46,7 +47,10 @@ public sealed class EventReader : IEventPages
         var page = new List<EventEntry>(count);
         while (page.Count < count && !cancel.IsCancellationRequested)
         {
-            using EventRecord? record = Next();
+            EventRecord? next;
+            try { next = Next(); }
+            catch (EventLogException) when (page.Count > 0) { break; }   // what was read is not lost; the next page meets the error again and tells it
+            using var record = next;
             if (record == null) { Finished = true; break; }
             var entry = ToEntry(record);
             if (_filter.MatchesText(entry)) page.Add(entry);
@@ -62,7 +66,17 @@ public sealed class EventReader : IEventPages
         catch (UnauthorizedAccessException e) { throw new NeedsRightsException(_log, e); }
     }
 
-    private static EventEntry ToEntry(EventRecord record) => new(
+    // one event that Windows cannot read stays in its place, with Windows' own words, and does not cost the user all the others
+    private EventEntry ToEntry(EventRecord record)
+    {
+        try { return Read(record); }
+        catch (EventLogException e)
+        {
+            return new(0, EventSeverity.Information, default, "", 0, _log, "", e.Message, new XElement("Event", e.Message).ToString());
+        }
+    }
+
+    private static EventEntry Read(EventRecord record) => new(
         record.RecordId ?? 0,
         record.Level switch { 1 => EventSeverity.Critical, 2 => EventSeverity.Error, 3 => EventSeverity.Warning, 5 => EventSeverity.Verbose, _ => EventSeverity.Information },
         record.TimeCreated is { } time ? new DateTimeOffset(time) : default,

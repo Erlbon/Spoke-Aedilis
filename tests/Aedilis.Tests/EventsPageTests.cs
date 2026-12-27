@@ -184,6 +184,36 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.All(page.Shown, e => Assert.Equal(EventSeverity.Error, e.Severity));
     });
 
+    private static string Written(Action<TextWriter, IEnumerable<EventEntry>> write, IEnumerable<EventEntry> entries)
+    {
+        var text = new StringWriter();
+        write(text, entries);
+        return text.ToString();
+    }
+
+    [Fact]
+    public Task Stopping_a_save_as_CSV_leaves_the_old_file_as_it_was() => UiThread.Run(async () =>
+    {
+        Texts.Language = "en";
+        var log = FakeLog.Of(20);
+        using var page = Page(log);
+        await page.LoadAsync();
+        string csv = Temp("kept.csv");
+        File.WriteAllText(csv, "an older file");
+        log.Reading.Reset();
+        log.Stuck = true;
+
+        var saving = page.SaveAsync(csv);
+        await Task.Run(() => log.Reading.Wait());
+        PageActions.Click(page.StopButton);
+        await saving;
+
+        Assert.Equal("Stopped. Nothing was saved.", page.Status.Text);
+        Assert.Equal("an older file", File.ReadAllText(csv));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(csv)!));
+        Directory.Delete(Path.GetDirectoryName(csv)!, true);
+    });
+
     [Fact]
     public Task Saving_as_CSV_or_XML_writes_every_event_the_filter_picks_not_only_the_pages_shown() => UiThread.Run(async () =>
     {
@@ -199,13 +229,13 @@ public class EventsPageTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         string csv = Temp("errors.csv");
         await page.SaveAsync(csv);
         Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, File.ReadAllBytes(csv).Take(3));
-        Assert.Equal(EventExport.ToCsv(errorsOnly), File.ReadAllText(csv));
+        Assert.Equal(Written(EventExport.WriteCsv, errorsOnly), File.ReadAllText(csv));
         Assert.Equal(Texts.Say(Phrase.SavedTo, "errors.csv"), page.Status.Text);
         Assert.True(page.Filters.IsEnabled);
 
         string xml = Temp("errors.xml");
         await page.SaveAsync(xml);
-        Assert.Equal(EventExport.ToXml(errorsOnly), File.ReadAllText(xml));
+        Assert.Equal(Written(EventExport.WriteXml, errorsOnly), File.ReadAllText(xml));
         Assert.Equal(Texts.Say(Phrase.SavedTo, "errors.xml"), page.Status.Text);
         Directory.Delete(Path.GetDirectoryName(csv)!, true);
         Directory.Delete(Path.GetDirectoryName(xml)!, true);
