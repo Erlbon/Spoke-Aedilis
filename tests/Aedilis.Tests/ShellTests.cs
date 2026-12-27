@@ -166,6 +166,17 @@ public class SingleInstanceTests
     }
 
     [Fact]
+    public void A_message_to_a_window_that_is_stuck_is_not_delivered_and_that_is_said()
+    {
+        using var first = new SingleInstance(Name());
+        using var stuck = new ManualResetEventSlim();
+        first.Listen(_ => stuck.Wait());
+
+        Assert.False(first.Send("events", waitMilliseconds: 500));
+        stuck.Set();
+    }
+
+    [Fact]
     public void A_pipe_that_Windows_will_not_let_this_user_open_is_not_delivered_to_and_does_not_throw()
     {
         using var alone = new SingleInstance(Name());

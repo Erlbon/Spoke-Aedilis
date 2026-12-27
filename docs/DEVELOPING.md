@@ -86,15 +86,22 @@ A trial on 25 December 2026, in a virtual machine with Windows 11, ran these scr
 - **Tasks:** create and replace, as the user and as SYSTEM.
 - **Devices:** scan, disable, enable and roll back.
 
+A second trial there on 27 December 2026 used the program's own window, as a user who may answer Yes to Windows' question:
+
+- **Registry:** deleting a key that is a link or holds one is refused, and so is a change in `HKEY_CLASSES_ROOT`. An ordinary key is
+  deleted, and Registry Editor puts its copy back with no window of its own (`regedit /s`).
+- **Services:** stop and restart with a service that needs the first one, also when another one starts after the list was read.
+- **Tasks:** edit and delete, also of a task that changed after the list was read, and "Show all tasks" with and without administrator
+  rights from the start.
+- **The window:** a second start while the first window is stuck.
+
 These still need a trial before the first release:
 
-- The windows of the Tasks, Devices and Registry pages.
-- Editing and importing a task from the page.
+- The window of the Devices page.
+- Importing a task from the page.
 - Uninstalling a device, deleting a real driver package, and a device that Windows refuses to disable.
 - A saved `.reg` copy in Registry Editor's own window, and a double-click on one.
 - A user without administrator rights who gives an administrator's name and password.
-- Deleting a registry key that is a link, and one that holds a link: Aedilis must refuse both.
-- Stopping and restarting services, and "Show all tasks" in a window that was started with administrator rights.
 - Windows 10, a physical PC, and a screen reader.
 
 ## What is not built

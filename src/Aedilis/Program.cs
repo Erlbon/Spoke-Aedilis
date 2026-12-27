@@ -20,7 +20,7 @@ internal static class Program
         {
             AllowSetForegroundWindow(-1);   // ASFW_ANY: the click that started this program lets the first one come to the front
             if (single.Send(StartOptions.NameOf(options.Page))) return 0;
-            // the first one does not answer: a window of its own is better than a click that opens nothing
+            // the first one does not answer, or its window is stuck: a window of its own is better than a click that opens nothing
         }
 
         if (options.SettingsFile != null) Palette.SettingsFile = options.SettingsFile;
@@ -34,7 +34,7 @@ internal static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var window = new MainWindow(Palette.RodaIsDark(), options.Page);
-        single.Listen(name => app.Dispatcher.InvokeAsync(() => window.Bring(StartOptions.PageNamed(name))));
+        single.Listen(name => app.Dispatcher.Invoke(() => window.Bring(StartOptions.PageNamed(name))));
         return app.Run(window);
     }
 }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Principal;
+using System.Text;
 
 namespace Aedilis.Engine;
 
@@ -44,20 +45,26 @@ public sealed class SingleInstance : IDisposable
         }
     }
 
-    /// <summary>Starts listening. Each message a second program sends is given to <paramref name="onMessage"/> on a thread of its own.</summary>
+    /// <summary>Starts listening. Each message a second program sends is given to <paramref name="onMessage"/> on a thread of its own. The
+    /// second program hears that it arrived when <paramref name="onMessage"/> returns, so that must wait for the window: a window that is
+    /// stuck then gives no answer.</summary>
     public void Listen(Action<string> onMessage) => _ = Task.Run(async () =>
     {
         while (!_stop.IsCancellationRequested)
         {
             try
             {
-                await using var server = new NamedPipeServerStream(_pipe, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+                await using var server = new NamedPipeServerStream(_pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await server.WaitForConnectionAsync(_stop.Token);
                 using var reader = new StreamReader(server);
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 limit.CancelAfter(TimeSpan.FromSeconds(2));
-                if (await reader.ReadLineAsync(limit.Token) is { } message) onMessage(message);
+                if (await reader.ReadLineAsync(limit.Token) is not { } message) continue;
+                onMessage(message);
+                using var answerLimit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                answerLimit.CancelAfter(TimeSpan.FromSeconds(2));
+                await server.WriteAsync(new byte[] { 1 }, answerLimit.Token);
             }
             catch (OperationCanceledException)
             {
@@ -71,22 +78,22 @@ public sealed class SingleInstance : IDisposable
         }
     });
 
-    /// <summary>Hands a message to the first program. False when none is listening.</summary>
-    public bool Send(string message, int waitMilliseconds = 3000)
+    /// <summary>Hands a message to the first program. False when none is listening, or when its window does not react in time.</summary>
+    public bool Send(string message, int waitMilliseconds = 5000) => Task.Run(async () =>
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", _pipe, PipeDirection.Out, PipeOptions.CurrentUserOnly);
-            client.Connect(waitMilliseconds);
-            using var writer = new StreamWriter(client) { AutoFlush = true };
-            writer.WriteLine(message);
-            return true;
+            using var limit = new CancellationTokenSource(waitMilliseconds);
+            await using var client = new NamedPipeClientStream(".", _pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await client.ConnectAsync(limit.Token);
+            await client.WriteAsync(Encoding.UTF8.GetBytes(message + "\n"), limit.Token);
+            return await client.ReadAsync(new byte[1], limit.Token) == 1;
         }
-        catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is OperationCanceledException or IOException or UnauthorizedAccessException)
         {
             return false;
         }
-    }
+    }).GetAwaiter().GetResult();
 
     public void Dispose()
     {
