@@ -320,11 +320,11 @@ public class TasksTests
         await c.Pick("Old job");
 
         PageActions.Click(c.Page.DeleteButton);   // no folder chosen yet: it asks for one, and nothing is deleted
-        Assert.Contains("Choose the folder", c.Page.Strip.Text);
+        Assert.Contains("Choose a folder", c.Page.Strip.Text);
         c.Chosen = null;
         PageActions.Click(c.Page.Strip.ShownButtons[0]);
         await c.Page.Changed;
-        Assert.Contains("Choose the folder", c.Page.Strip.Text);   // the box was closed without a folder: still asking
+        Assert.Contains("Choose a folder", c.Page.Strip.Text);   // the box was closed without a folder: still asking
 
         c.Chosen = Path.Combine(c.Folder, "copies");
         Directory.CreateDirectory(c.Chosen);
@@ -643,7 +643,7 @@ public class TasksTests
         await c.Pick("Hourly");
         PageActions.Click(c.Page.EditButton);
         Assert.False(c.Page.Form.IsOpen);
-        Assert.Contains("does not hold", c.Page.AskStrip.Text);
+        Assert.Contains("does not have", c.Page.AskStrip.Text);
         PageActions.Click(c.Page.AskStrip.ShownButtons[0]);   // Windows' own tool
         Assert.NotNull(opened);
 

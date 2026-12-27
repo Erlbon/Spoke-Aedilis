@@ -591,7 +591,7 @@ public class RegistryTests
         PageActions.Click(e.Page.FormSaveButton);   // no folder yet: asked once
         await e.Page.Changed;
         Assert.Empty(e.Plain);
-        Assert.Contains("Choose the folder", e.Page.Strip.Text);
+        Assert.Contains("Choose a folder", e.Page.Strip.Text);
         PageActions.Click(e.Page.Strip.ShownButtons[0]);
         await e.Page.Changed;
 
@@ -684,7 +684,7 @@ public class RegistryTests
         await e.Go(OtherKey);
         PageActions.Click(e.Page.DeleteKeyButton);
         await e.Page.Changed;
-        Assert.Contains("Choose the folder", e.Page.Strip.Text);
+        Assert.Contains("Choose a folder", e.Page.Strip.Text);
         e.Chosen = e.Backups;
         PageActions.Click(e.Page.Strip.ShownButtons[0]);
 
@@ -720,7 +720,7 @@ public class RegistryTests
         e.Page.Settings.RegistryBackupFolder = Path.Combine(e.Folder, "not-there");   // a folder that is gone is asked for again
         PageActions.Click(e.Page.DeleteValueButton);
         await e.Page.Changed;
-        Assert.Contains("Choose the folder", e.Page.Strip.Text);
+        Assert.Contains("Choose a folder", e.Page.Strip.Text);
     });
 
     [Fact]
