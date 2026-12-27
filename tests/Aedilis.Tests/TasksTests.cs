@@ -358,6 +358,14 @@ public class TasksTests
         await c.Page.Changed;
         Assert.Equal(copy, Assert.Single(Directory.GetFiles(c.Chosen)));
 
+        // the task has changed since the list was read: it stays too, and the copy of the old one goes
+        c.Answer = RightsOutcomes.TaskChanged;
+        PageActions.Click(c.Page.DeleteButton);
+        PageActions.Click(c.Page.Strip.ShownButtons[0]);
+        await c.Page.Changed;
+        Assert.Equal(copy, Assert.Single(Directory.GetFiles(c.Chosen)));
+        Assert.StartsWith("Old job has changed since the list was read", c.Page.Status.Text);
+
         // Windows refused for another reason: whether the task is still there is not known, so the copy stays
         c.Answer = 5;
         PageActions.Click(c.Page.DeleteButton);
@@ -420,6 +428,44 @@ public class TasksTests
     });
 
     [Fact]
+    public void A_task_whose_XML_is_odd_stays_in_the_list_with_all_the_others()
+    {
+        string file = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N") + ".xml");
+        string good = TaskXml.Make(FormOf(), Me, new DateTime(2026, 12, 25));
+        XElement Copied(string path, string xml) => new("T", new[] { path, "3", "2026-12-25T04:30:00", "0", "2026-12-26T04:30:00", "", "", "SYSTEM", "0", xml }.Select(v => new XElement("v", v)));
+        new XDocument(new XElement("Tasks", Copied(@"\Cut off", "<Task"), Copied(@"\Odd date", good.Replace("2026-12-25T04:30:00", "half past four")), Copied(@"\Good", good))).Save(file);
+        try
+        {
+            var tasks = TaskReader.ReadCopy(file);
+
+            Assert.Equal([@"\Cut off", @"\Odd date", @"\Good"], tasks.Select(t => t.Path));
+            Assert.Equal(TriggerKind.Daily, tasks[2].Triggers.Single().Kind);
+            Assert.StartsWith("? ", tasks[0].Actions.Single().What);   // what was wrong is said where the program would be
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public Task A_question_that_was_left_open_goes_when_another_change_starts() => UiThread.Run(async () =>
+    {
+        using var c = new Changes();
+        await c.Pick("Update");
+        PageActions.Click(c.Page.RunNowButton.IsEnabled ? c.Page.RunNowButton : c.Page.EndButton);
+        Assert.True(c.Page.Strip.IsOpen);
+        var answer = new TaskCompletionSource<int>();
+        c.Page.Elevate = _ => answer.Task;
+
+        PageActions.Click(c.Page.DisableButton);
+
+        Assert.False(c.Page.Strip.IsOpen);
+        answer.SetResult(0);
+        await c.Page.Changed;
+    });
+
+    [Fact]
     public Task A_copy_folder_that_cannot_be_made_is_said_and_Windows_is_not_asked() => UiThread.Run(async () =>
     {
         using var c = new Changes();
@@ -450,6 +496,29 @@ public class TasksTests
             settings.TaskBackupFolder = folder;
 
             Assert.Equal(folder, settings.TaskBackupFolder);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public void Two_windows_that_are_open_together_do_not_undo_each_others_settings()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "aedilis-tests-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string file = Path.Combine(folder, "settings.json");
+            var plain = new SpokeSettings(file);
+            var admin = new SpokeSettings(file);
+
+            plain.TaskBackupFolder = "a";
+            admin.RegistryBackupFolder = "b";
+            plain.RegistryFavourites = ["c"];
+
+            Assert.Equal(("a", "b", "c"), (admin.TaskBackupFolder, plain.RegistryBackupFolder, admin.RegistryFavourites.Single()));
+            Assert.Single(Directory.GetFiles(folder));
         }
         finally
         {
@@ -554,7 +623,7 @@ public class TasksTests
     public void The_register_script_carries_the_whole_task_in_one_question_and_a_bigger_one_is_refused()
     {
         string xml = TaskXml.Make(FormOf(FormTrigger.Weekly, false, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Friday), Me, new DateTime(2026, 12, 25));
-        string script = RightsScripts.RegisterTask(@"\Tools\Nightly", xml, true, Me.Name, 3);
+        string script = RightsScripts.RegisterTask(@"\Tools\Nightly", xml, null, Me.Name, 3);
         Assert.True(RightsScripts.CommandLine(script).Length <= RightsScripts.MaxCommandLine, script.Length.ToString());
         Assert.Equal(xml, Inflated(script));
 
@@ -570,7 +639,7 @@ public class TasksTests
 
         var huge = FormOf() with { Arguments = Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000)) };
         Assert.Throws<RightsTooBigException>(() =>
-            RightsScripts.CommandLine(RightsScripts.RegisterTask(@"\Tools\Nightly", TaskXml.Make(huge, Me, new DateTime(2026, 12, 25)), true, Me.Name, 3)));
+            RightsScripts.CommandLine(RightsScripts.RegisterTask(@"\Tools\Nightly", TaskXml.Make(huge, Me, new DateTime(2026, 12, 25)), null, Me.Name, 3)));
     }
 
     [Fact]

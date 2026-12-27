@@ -55,7 +55,7 @@ Aedilis has no undo button. This table shows what you can do after a change:
 | Disabled task or device | Press **Enable**. |
 | Deleted task | Aedilis saves a copy first, as an `.xml` file in a folder that you choose. Press **Import...** and choose the copy. |
 | Edited task | Aedilis saves no copy. Press **Export task...** before you edit. |
-| Registry | Aedilis saves what it changes or deletes first, as a `.reg` file in a folder that you choose. Import that file. |
+| Registry | Aedilis saves what it changes or deletes first, as a `.reg` file in a folder that you choose. Import that file. Aedilis cannot import a large copy itself. It tells you so before the change. Then import the copy in Windows' Registry Editor. |
 | Uninstalled device | Press **Scan for changes**. Windows finds a connected device again, but its settings are gone. |
 
 > [!WARNING]
@@ -64,6 +64,11 @@ Aedilis has no undo button. This table shows what you can do after a change:
 > - **Devices:** if you disable or uninstall a keyboard, mouse, disk, display or network device, you can lose the use of the PC.
 > - **Registry:** make a restore point in Windows before a large change. A `.reg` copy does not remove keys and values that were
 >   added, and a key that you rename loses its own permissions.
+
+If a task changed after Aedilis read the list, Aedilis does not edit or delete it. Refresh the list and start again.
+
+Aedilis leaves some registry changes to Windows' Registry Editor: every change in `HKEY_CLASSES_ROOT`, and deleting or renaming a key
+that is a link, that holds one, or that Windows can need to start.
 
 An imported task keeps the name of its file, and goes in the top folder. Some copies cannot be imported here, for example a task that
 runs as another account. Import these in Windows' Task Scheduler.

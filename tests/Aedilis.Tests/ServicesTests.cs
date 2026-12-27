@@ -59,6 +59,15 @@ public class ServicesTests
     }
 
     [Fact]
+    public void The_copy_of_a_service_that_Windows_makes_for_a_signed_in_user_needs_what_the_service_it_copies_needs()
+    {
+        var needs = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase) { ["WpnUserService"] = ["StateRepository"] };
+
+        Assert.Equal(["StateRepository"], ServiceReader.NeedsOf("WpnUserService_4a9d44", needs));
+        Assert.Empty(ServiceReader.NeedsOf("WpnUserService_other", needs));
+    }
+
+    [Fact]
     public void Reading_this_PCs_services_finds_RpcSs_running_and_what_needs_it()
     {
         var services = ServiceReader.Read();

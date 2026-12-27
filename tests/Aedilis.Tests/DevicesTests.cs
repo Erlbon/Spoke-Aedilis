@@ -349,6 +349,13 @@ public class DevicesTests
         await m.Page.Changed;
         Assert.Equal("Camera 2 is uninstalled, but Windows kept its driver package oem12.inf: another device uses it.", m.Page.Status.Text);
 
+        m.Answer = RightsOutcomes.DriverPackageKeptRestart;
+        PageActions.Click(m.Page.UninstallButton);
+        m.Page.Strip.TickBox.IsChecked = true;
+        PageActions.Click(m.Page.Strip.ShownButtons[0]);
+        await m.Page.Changed;
+        Assert.EndsWith("another device uses it. Windows needs a restart to finish it.", m.Page.Status.Text);
+
         m.Answer = 5;
         PageActions.Click(m.Page.RollBackButton);
         PageActions.Click(m.Page.Strip.ShownButtons[0]);

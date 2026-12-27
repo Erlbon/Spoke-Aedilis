@@ -109,6 +109,13 @@ public class EventsTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
             filter.ToXPath());
     }
 
+    private static string Csv(EventEntry entry)
+    {
+        var text = new StringWriter();
+        EventExport.WriteCsv(text, [entry]);
+        return text.ToString();
+    }
+
     [Fact]
     public void CSV_puts_fields_with_commas_quotes_and_line_breaks_in_quotes()
     {
@@ -118,7 +125,7 @@ public class EventsTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.Equal(
             "Level,Time,Source,ID,Log,Computer,Message\r\n"
             + "Error,2026-12-24 20:41:07,Service Control Manager,7000,System,PC,\"It said \"\"no\"\", twice\r\nthen stopped\"\r\n",
-            EventExport.ToCsv([entry]));
+            Csv(entry));
     }
 
     [Fact]
@@ -130,7 +137,7 @@ public class EventsTests(SystemLogCopy copy) : IClassFixture<SystemLogCopy>
         Assert.Equal(
             "Level,Time,Source,ID,Log,Computer,Message\r\n"
             + "Error,2026-12-24 20:41:07,'=cmd|'/c calc'!A1,7000,System,PC,'+SUM(A1:A2)\r\n",
-            EventExport.ToCsv([entry]));
+            Csv(entry));
     }
 
     [Fact]

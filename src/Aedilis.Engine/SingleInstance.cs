@@ -4,7 +4,7 @@ using System.Security.Principal;
 
 namespace Aedilis.Engine;
 
-/// <summary>One window for each Windows session and each kind of rights (card 4285 A): the first program to start holds a name; a second one hands the page
+/// <summary>One window for each Windows session, account and kind of rights (card 4285 A): the first program to start holds a name; a second one hands the page
 /// it was asked for to the first, through a pipe that only the same user can use, and ends. The message is a page's name and nothing
 /// else; the first program reads it as a name and shows that page, or the default one for a name it does not know.
 /// A program started with administrator rights and one started without cannot use each other's pipe (Windows refuses it), so each
@@ -22,7 +22,9 @@ public sealed class SingleInstance : IDisposable
 
     internal SingleInstance(string name, bool elevated)
     {
-        name = Named(name, elevated);
+        using var identity = WindowsIdentity.GetCurrent();
+        // a program of another account in the same session (Run as another user) may not touch this one's mutex or pipe
+        name = $"{name}{(elevated ? "-admin" : "")}-{identity.User}";
         _mutex = new Mutex(true, @"Local\" + name, out bool created);
         IsFirst = created;
         _pipe = $"{name}-{Process.GetCurrentProcess().SessionId}";
@@ -32,10 +34,6 @@ public sealed class SingleInstance : IDisposable
     public bool IsFirst { get; }
 
     internal string PipeName => _pipe;
-
-    /// <summary>The name for one kind of rights: a program with administrator rights has its own. The same name gives the window and
-    /// the folder for its temporary copies.</summary>
-    public static string Named(string name, bool elevated) => elevated ? name + "-admin" : name;
 
     public static bool IsElevated
     {
@@ -61,9 +59,14 @@ public sealed class SingleInstance : IDisposable
                 limit.CancelAfter(TimeSpan.FromSeconds(2));
                 if (await reader.ReadLineAsync(limit.Token) is { } message) onMessage(message);
             }
-            catch (Exception e) when (e is OperationCanceledException or IOException)
+            catch (OperationCanceledException)
             {
-                // stopped, or a program that connected and said nothing or left half-way: wait for the next
+                // stopped, or a program that connected and said nothing: wait for the next
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // a program that left half-way, or another one that holds the pipe's name: without the pause this would keep a processor core busy
+                await Task.Delay(TimeSpan.FromSeconds(1), _stop.Token);
             }
         }
     });

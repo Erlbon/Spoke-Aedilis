@@ -271,7 +271,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
     private enum FormMode { NewKey, NewValue, EditValue, RenameKey, RenameValue }
 
     private FormMode _mode;
-    private bool _busy, _settingFavourites;
+    private bool _busy, _checkingForm, _settingFavourites;
     private string? _formKey, _formValue;   // what the form was opened for: the picked key and value may change while it is open
 
     /// <summary>Runs a script with administrator rights and gives its exit code: Windows' own question and PowerShell, unless a test
@@ -301,8 +301,6 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
     private static StripButton Cancel => new(Texts.Say(Phrase.Cancel), false, null);
 
     private static StripButton CloseButton => new(Texts.Say(Phrase.Close), false, null);
-
-    private static int Depth(string path) => path.Split('\\').Length - 1;
 
     private string? BackupFolder => Settings.RegistryBackupFolder is { } folder && Directory.Exists(folder) ? folder : null;
 
@@ -340,7 +338,8 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
 
     private void UpdateChangeButtons()
     {
-        bool key = Picked != null && !_busy, deep = key && Depth(Picked!) >= 2;
+        if (_busy) Strip.Hide();   // a question that was left open must not start a second change while one runs
+        bool key = Picked != null && !_busy, deep = key && !RegistryChange.Protected(Picked!);
         var value = PickedValue;
         bool real = value is { Entry.NotSet: false } && !_busy;
         NewKeyButton.IsEnabled = NewValueButton.IsEnabled = SaveKeyButton.IsEnabled = PermissionsButton.IsEnabled = AddFavouriteButton.IsEnabled = key;
@@ -349,6 +348,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
         RenameValueButton.IsEnabled = real && value!.Entry.Name.Length > 0;
         DeleteValueButton.IsEnabled = real;
         ImportButton.IsEnabled = !_busy;
+        FormSaveButton.IsEnabled = !_busy && !_checkingForm;
         RemoveFavouriteButton.IsEnabled = FavouriteBox.SelectedItem != null;
     }
 
@@ -474,14 +474,16 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
     private async Task SaveFormAsync()
     {
         if (_formKey == null || !FormSaveButton.IsEnabled) return;
-        FormSaveButton.IsEnabled = false;   // a second click while the first is being checked must not make the change twice
+        _checkingForm = true;   // a second click while the first is being checked must not make the change twice
+        UpdateChangeButtons();
         try
         {
             await SaveFormCoreAsync(_formKey);
         }
         finally
         {
-            FormSaveButton.IsEnabled = true;
+            _checkingForm = false;
+            UpdateChangeButtons();
         }
     }
 
@@ -579,7 +581,8 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
 
     // ---- the shared steps of a change ----
 
-    private readonly record struct Checked(RegPlan Plan, string Script);
+    /// <param name="CanPutBack">This page can import the copy of what the change writes over or deletes; when not, Registry Editor must.</param>
+    private readonly record struct Checked(RegPlan Plan, string Script, bool CanPutBack);
 
     /// <summary>Counts what the changes would do and builds the script, or says why the page leaves them to Registry Editor.</summary>
     private async Task<Checked?> CheckAsync(IReadOnlyList<RegOp> ops, string name)
@@ -592,6 +595,8 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
             PlanProblem.UnsupportedName => Texts.Say(Phrase.RegBadName, name),
             PlanProblem.ProtectedKey => Texts.Say(Phrase.RegProtected, name),
             PlanProblem.Unreadable => Texts.Say(Phrase.RegClosed, name),
+            PlanProblem.Link => Texts.Say(Phrase.RegLink, name),
+            PlanProblem.ClassesRoot => Texts.Say(Phrase.RegClassesRoot, name),
             PlanProblem.MixedHome => Texts.Say(Phrase.RegMixed, name),
             _ => null,
         };
@@ -601,7 +606,8 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
             try
             {
                 RightsScripts.CommandLine(script);   // too long for one question to Windows: refused before anything is asked
-                return new Checked(plan, script);
+                bool canPutBack = await Task.Run(() => RegistryChange.Backup(ops, _view) is not { } copy || RegistryChange.CanImport(copy));
+                return new Checked(plan, script, canPutBack);
             }
             catch (RightsTooBigException)
             {
@@ -644,17 +650,20 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
             Strip.Show(Texts.Say(Phrase.RegNeedsFolder, question ?? "").TrimStart(), new StripButton(Texts.Say(Phrase.ChooseFolder), false, Choose), Cancel);
             return Task.CompletedTask;
         }
-        Task Run() => RunAsync(ops, check.Script, done, backup ? folder : null, goTo);
+        Task Run() => RunAsync(check, done, backup ? folder : null, goTo);
         if (question == null) return Run();
-        string tail = backup ? Texts.Say(Phrase.RegSavedIn, folder!) : Texts.Say(Phrase.RegNothingToSave);
+        string tail = backup ? Texts.Say(Phrase.RegSavedIn, folder!) + HowToPutBack(check) : Texts.Say(Phrase.RegNothingToSave);
         var run = new StripButton(button, RegistryChange.NeedsRights(ops), Run);
         if (backup) Strip.Show(question + " " + tail, run, new StripButton(Texts.Say(Phrase.AnotherFolder), false, Choose), Cancel);
         else Strip.Show(question + " " + tail, run, Cancel);
         return Task.CompletedTask;
     }
 
-    private async Task RunAsync(IReadOnlyList<RegOp> ops, string script, string done, string? folder, string? goTo)
+    private static string HowToPutBack(Checked check) => check.CanPutBack ? "" : " " + Texts.Say(Phrase.RegCopyNotHere);
+
+    private async Task RunAsync(Checked check, string done, string? folder, string? goTo)
     {
+        var ops = check.Plan.Ops;
         _busy = true;
         UpdateButtons();
         Status.Begin(Texts.Say(Phrase.WaitingForWindows));
@@ -681,7 +690,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
         int code;
         try
         {
-            code = await (RegistryChange.NeedsRights(ops) ? Elevate : RunPlain)(script);
+            code = await (RegistryChange.NeedsRights(ops) ? Elevate : RunPlain)(check.Script);
         }
         finally
         {
@@ -698,7 +707,7 @@ public partial class RegistryPage : UserControl, IToolPage, IDisposable
         // after any other failure the copy is kept: the script may have got part of the way
         await RefreshAsync(goTo);
         UpdateButtons();
-        string copy = file == null ? "" : " " + Texts.Say(Phrase.RegBackupIn, file);
+        string copy = file == null ? "" : " " + Texts.Say(Phrase.RegBackupIn, file) + HowToPutBack(check);
         Status.End(outcome switch
         {
             RightsOutcome.Done => done + copy,

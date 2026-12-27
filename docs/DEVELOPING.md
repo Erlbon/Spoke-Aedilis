@@ -12,11 +12,13 @@ dotnet test Aedilis.slnx
 .\pack.ps1
 ```
 
-- The tests change nothing on the PC. The scripts that need rights run without rights in the tests, against names that cannot exist.
+- The tests change nothing on the PC. The scripts that need rights run without rights in the tests, against names that cannot exist, or
+  with the call that changes something taken out.
 - To keep the pictures that the tests draw of each page, set `AEDILIS_PICTURES` to a folder first. They show both looks and both
   languages.
-- `pack.ps1` makes `release\Spoke-Aedilis-<version>-win-x64.zip` and `SHA256SUMS`, which Roda's Spokes page downloads. The zip
-  includes .NET. A small zip, whose name ends in `-net10`, runs on the .NET that Roda's Spokes share. The version is in `Directory.Build.props`.
+- `pack.ps1` stops if something is not committed or if a test fails. It makes `release\Spoke-Aedilis-<version>-win-x64.zip` and
+  `SHA256SUMS`, which Roda's Spokes page downloads. The zip includes .NET, with .NET's own licence and notices. A small zip, whose name
+  ends in `-net10`, runs on the .NET that Roda's Spokes share. The version is in `Directory.Build.props`.
 
 ## The parts
 
@@ -35,7 +37,8 @@ Each text in `Texts.cs` has English and Norwegian. A test fails if one is missin
 
 - The name opens that page. Without a name, Services opens. Roda's Win+X menu uses `services` and `events`.
 - `--settings` names Roda's settings file, from which Aedilis takes the look and the language.
-- One window opens for each Windows session. A second start sends its page to the first window through a named pipe, and ends.
+- One window opens for each Windows session and account. A second start sends its page to the first window through a named pipe, and
+  ends. If the first window does not answer, the second start opens its own window.
 - A program with administrator rights and one without cannot use each other's pipe, so each kind has its own window.
 
 ## Administrator rights
@@ -56,7 +59,11 @@ Keep these rules when you change a script:
   Windows folder. It refuses a folder that already exists. The user can read and delete what is in it, but cannot write there.
 - **At most 8000 characters** for the command line. A longer change is refused before Windows asks.
 
-The exit code of the script is the Windows error number. `RightsOutcomes.cs` gives it a meaning, and the page shows it in words.
+- **Check again before you change something** that the user saw earlier. The script stops if another running service now needs the one
+  to stop, or if a task is no longer the one in the list.
+
+The exit code of the script is the Windows error number, or one of Aedilis' own (99996 to 99999). `RightsOutcomes.cs` gives it a
+meaning, and the page shows it in words.
 
 A change in `HKEY_CURRENT_USER` needs no rights. The same script then runs as the user, and Windows asks nothing.
 
@@ -66,8 +73,8 @@ A change in `HKEY_CURRENT_USER` needs no rights. The same script then runs as th
 |---|---|
 | `%APPDATA%\Spoke-Aedilis\settings.json` | The two folders for copies, and the favourite registry keys |
 | `%TEMP%\Spoke-Aedilis` | The copy of a protected log, or of all tasks, while the page needs it |
-| `%TEMP%\Spoke-Aedilis-admin` | The same, for a program that was started with administrator rights |
-| `%SystemRoot%\Spoke-Aedilis-<id>` | The same copy, for the moment before Aedilis moves it to `%TEMP%` |
+| `%SystemRoot%\Spoke-Aedilis` | The same, for a program that was started with administrator rights. Only administrators can open it |
+| `%SystemRoot%\Spoke-Aedilis-<id>` | The same copy, for the moment before Aedilis moves it to one of the folders above |
 
 The copy of a log is deleted when the user leaves the log, refreshes, or closes the window. The next start deletes what a crash left.
 
@@ -86,12 +93,15 @@ These still need a trial before the first release:
 - Uninstalling a device, deleting a real driver package, and a device that Windows refuses to disable.
 - A saved `.reg` copy in Registry Editor's own window, and a double-click on one.
 - A user without administrator rights who gives an administrator's name and password.
+- Deleting a registry key that is a link, and one that holds a link: Aedilis must refuse both.
+- Stopping and restarting services, and "Show all tasks" in a window that was started with administrator rights.
 - Windows 10, a physical PC, and a screen reader.
 
 ## What is not built
 
 - Services: pause, continue, recovery actions, start parameters, and the account of a service.
 - Tasks: more than one trigger or program in the form, and other accounts than the user's own and SYSTEM.
-- Registry: changing permissions, and values of the types that a copy cannot hold exactly.
+- Registry: changing permissions, values of the types that a copy cannot hold exactly, changes in `HKEY_CLASSES_ROOT`, and deleting or
+  renaming a link or a key directly below `HKEY_LOCAL_MACHINE\SYSTEM`.
 
 A button on each page opens Windows' own tool for these.

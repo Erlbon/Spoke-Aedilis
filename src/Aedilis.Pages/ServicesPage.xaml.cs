@@ -204,6 +204,7 @@ public partial class ServicesPage : UserControl, IToolPage
     /// <summary>Turns on the buttons that fit the picked service's state. All are off while something is read or changed.</summary>
     private void UpdateActions()
     {
+        if (_busy || _loading) Strip.Hide();   // a question that was left open must not start a second change while one runs
         var s = Picked;
         bool idle = s != null && !_loading && !_busy;
         StartButton.IsEnabled = idle && s!.State == ServiceState.Stopped;
@@ -222,7 +223,7 @@ public partial class ServicesPage : UserControl, IToolPage
     internal Task Changed { get; private set; } = Task.CompletedTask;
 
     /// <summary>Stops the service. When running services need it, they are named first and the change waits for the answer: the
-    /// script stops exactly the ones shown, each before what it needs.</summary>
+    /// script stops exactly the ones shown, each before what it needs, or none when another one has started since.</summary>
     private void AskStop()
     {
         if (Picked is not { } s) return;
@@ -240,6 +241,12 @@ public partial class ServicesPage : UserControl, IToolPage
     {
         if (Picked is not { } s) return;
         var names = StopChain(s);
+        var disabled = names.Where(n => _byName[n].Start == StartKind.Disabled).ToList();
+        if (disabled.Count > 0)   // it runs, but once it is stopped nothing can start it
+        {
+            Strip.Show(Texts.Say(Phrase.RestartDisabled, s.DisplayName, NamesOf(disabled, ", ")), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
         string done = Texts.Say(Phrase.ServiceRestarted, s.DisplayName);
         if (names.Count == 1)
             Changed = ChangeAsync(s, () => RightsScripts.Restart(names), done);
@@ -313,6 +320,11 @@ public partial class ServicesPage : UserControl, IToolPage
     private void Refuse(ServiceEntry s, RightsOutcome outcome, int code, bool chain)
     {
         string name = s.DisplayName;
+        if (outcome == RightsOutcome.OthersStarted)
+        {
+            Strip.Show(Texts.Say(Phrase.RefusedOthersStarted, name), new StripButton(Texts.Say(Phrase.Close), false, null));
+            return;
+        }
         // the script gives no name: any member of a chain may be the one Windows refused, so a chain gets Windows' words and no name
         string text = chain && outcome != RightsOutcome.NoReason ? RightsOutcomes.WindowsMessage(code) : outcome switch
         {

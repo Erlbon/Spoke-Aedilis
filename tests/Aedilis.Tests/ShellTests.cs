@@ -178,6 +178,23 @@ public class SingleInstanceTests
     }
 
     [Fact]
+    public async Task While_another_program_holds_the_pipe_the_first_one_keeps_trying_and_hears_once_it_is_free()
+    {
+        using var first = new SingleInstance(Name());
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Deny));
+        var heard = new TaskCompletionSource<string>();
+        using (NamedPipeServerStreamAcl.Create(first.PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None, 0, 0, security))
+        {
+            first.Listen(message => heard.TrySetResult(message));
+            await Task.Delay(300);
+        }
+
+        Assert.True(first.Send("events", waitMilliseconds: 5000));
+        Assert.Equal("events", await heard.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
     public async Task A_program_with_administrator_rights_is_a_window_of_its_own_and_hears_only_its_own_messages()
     {
         string name = Name();

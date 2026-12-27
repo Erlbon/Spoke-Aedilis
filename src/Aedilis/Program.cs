@@ -19,14 +19,18 @@ internal static class Program
         if (!single.IsFirst)
         {
             AllowSetForegroundWindow(-1);   // ASFW_ANY: the click that started this program lets the first one come to the front
-            return single.Send(StartOptions.NameOf(options.Page)) ? 0 : 1;
+            if (single.Send(StartOptions.NameOf(options.Page))) return 0;
+            // the first one does not answer: a window of its own is better than a click that opens nothing
         }
 
         if (options.SettingsFile != null) Palette.SettingsFile = options.SettingsFile;
         Texts.Language = Palette.RodaLanguage() ?? Texts.Language;
-        EventsPage.DeleteLeftoverCopies(EventsPage.DefaultCopyFolder);
-        TasksPage.DeleteLeftoverCopies(EventsPage.DefaultCopyFolder);
-        EventsPage.DeleteLeftoverStagingFolders();
+        if (single.IsFirst)
+        {
+            EventsPage.DeleteLeftoverCopies(EventsPage.DefaultCopyFolder);
+            TasksPage.DeleteLeftoverCopies(EventsPage.DefaultCopyFolder);
+            EventsPage.DeleteLeftoverStagingFolders();
+        }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var window = new MainWindow(Palette.RodaIsDark(), options.Page);

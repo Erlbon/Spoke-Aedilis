@@ -252,9 +252,12 @@ public class ServicesPageTests
         var page = new ServicesPage(false, Made) { Elevate = script => { asked.Add(script); return answer.Task; } };
         await page.LoadAsync();
         Pick(page, "PrintNotify");
+        PageActions.Click(page.StartupButton);   // a question that is left open goes: answered now, it would start a second change
+        Assert.True(page.Strip.IsOpen);
 
         PageActions.Click(page.StopButton);
 
+        Assert.False(page.Strip.IsOpen);
         Same(["PrintNotify"], NamesIn(Assert.Single(asked)));
         Assert.True(page.Status.Waiting);
         Assert.Equal(Texts.Say(Phrase.WaitingForWindows), page.Status.Text);
@@ -286,6 +289,21 @@ public class ServicesPageTests
 
         Assert.Equal(RightsScripts.Restart(["PrintNotify", "Spooler"]), Assert.Single(windows.Scripts));
         Assert.Equal(Texts.Say(Phrase.ServiceRestarted, "Print Spooler"), page.Status.Text);
+    });
+
+    [Fact]
+    public Task A_restart_that_would_leave_a_disabled_service_stopped_is_refused_before_anything_is_stopped() => UiThread.Run(async () =>
+    {
+        var windows = new MadeUpWindows(0);
+        var page = new ServicesPage(false, () => Made().Select(s => s.Name == "PrintNotify" ? s with { Start = StartKind.Disabled } : s).ToList()) { Elevate = windows.Ask };
+        await page.LoadAsync();
+        Pick(page, "Spooler");
+
+        PageActions.Click(page.RestartButton);
+
+        Assert.Equal(Texts.Say(Phrase.RestartDisabled, "Print Spooler", "Printer Extensions and Notifications"), page.Strip.Text);
+        Same([Texts.Say(Phrase.Close)], Names(page.Strip.ShownButtons));
+        Assert.Empty(windows.Scripts);
     });
 
     [Fact]

@@ -36,6 +36,10 @@ public enum RightsOutcome
     NoEarlierDriver,
     /// <summary>The device was removed, but Windows would not delete its driver package (another device uses it).</summary>
     DriverPackageKept,
+    /// <summary>Nothing was stopped: a running service that the user was not shown needs one of them.</summary>
+    OthersStarted,
+    /// <summary>Nothing was done: the task is no longer the one that the page read.</summary>
+    TaskChanged,
     /// <summary>PowerShell stopped without a Windows error number (exit code 1): nothing more is known.</summary>
     NoReason,
     /// <summary>Anything else: the page tells Windows' own message for the number.</summary>
@@ -47,6 +51,15 @@ public static class RightsOutcomes
     /// <summary>Not a Windows error number (those stop at 65535): what the uninstall script ends with when the device was removed and
     /// the driver package was not.</summary>
     public const int DriverPackageKept = 99999;
+
+    /// <summary>As <see cref="DriverPackageKept"/>, and Windows needs a restart to finish removing the device.</summary>
+    public const int DriverPackageKeptRestart = 99998;
+
+    /// <summary>What the stop and restart scripts end with, before they stop anything, when a running service they were not given needs one of theirs.</summary>
+    public const int OthersStarted = 99997;
+
+    /// <summary>What the scripts that replace or delete a task end with when it has changed since the page read it.</summary>
+    public const int TaskChanged = 99996;
 
     /// <summary>What pnputil and DiRollbackDriver end with when the change is made and a restart is needed to finish it.</summary>
     public const int RestartNeeded = 3010;
@@ -62,7 +75,9 @@ public static class RightsOutcomes
         183 => RightsOutcome.AlreadyExists,
         259 => RightsOutcome.NoEarlierDriver,
         RestartNeeded => RightsOutcome.RestartNeeded,
-        DriverPackageKept => RightsOutcome.DriverPackageKept,
+        DriverPackageKept or DriverPackageKeptRestart => RightsOutcome.DriverPackageKept,
+        OthersStarted => RightsOutcome.OthersStarted,
+        TaskChanged => RightsOutcome.TaskChanged,
         unchecked((int)0x80041326) => RightsOutcome.TaskDisabled,
         1051 => RightsOutcome.OthersNeedIt,
         1053 => RightsOutcome.NoAnswer,
