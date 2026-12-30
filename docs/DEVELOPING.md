@@ -7,6 +7,7 @@ Back to the [README](../README.md).
 You need 64-bit Windows 10 or 11 and the .NET 10 SDK.
 
 ```powershell
+git submodule update --init   # Roda-Look, the box Roda and its Spokes share
 dotnet build Aedilis.slnx
 dotnet test Aedilis.slnx
 .\pack.ps1

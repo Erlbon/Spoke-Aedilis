@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:pages="clr-namespace:Aedilis.Pages"
              xmlns:look="clr-namespace:Aedilis.Pages.Look"
+             xmlns:deco="clr-namespace:Roda.Common"
              FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
              Background="{DynamicResource SettingsWindowBackground}"
              AutomationProperties.Name="{pages:Say Tasks}">
@@ -61,7 +62,7 @@
                 <RowDefinition Height="4*" MinHeight="150" />
             </Grid.RowDefinitions>
 
-            <look:CutBorder Style="{DynamicResource Pane}">
+            <deco:DecoBorder Style="{DynamicResource Pane}">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
                         <Grid Margin="9,0,26,4">
@@ -110,12 +111,12 @@
                                    VerticalAlignment="Top" />
                     </Grid>
                 </DockPanel>
-            </look:CutBorder>
+            </deco:DecoBorder>
 
             <GridSplitter Grid.Row="1" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="Transparent" ShowsPreview="False"
                           ResizeBehavior="PreviousAndNext" />
 
-            <look:CutBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
+            <deco:DecoBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
@@ -186,7 +187,7 @@
                     </ScrollViewer>
                     <pages:TaskFormPanel x:Name="Form" Grid.RowSpan="2" Visibility="Collapsed" />
                 </Grid>
-            </look:CutBorder>
+            </deco:DecoBorder>
         </Grid>
 
         <look:WaitLine x:Name="Status" Grid.Row="4" Margin="2,10,0,0" />
