@@ -25,7 +25,7 @@ foreach ($withDotNet in $true, $false) {
         Copy-Item "$package\LICENSE.TXT" "$dir\DotNet-LICENSE.txt"
         Copy-Item "$package\THIRD-PARTY-NOTICES.TXT" "$dir\DotNet-THIRD-PARTY-NOTICES.txt"
     }
-    foreach ($need in 'aedilis.exe', 'part.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'Jost-OFL.txt') {
+    foreach ($need in 'aedilis.exe', 'part.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'Fonts\Jost-OFL.txt') {
         if (-not (Test-Path (Join-Path $dir $need))) { throw "$need is missing from the release folder." }
     }
 
