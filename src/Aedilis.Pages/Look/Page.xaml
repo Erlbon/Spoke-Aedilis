@@ -3,7 +3,7 @@
      marker at its left, an accent frame while the keyboard is on it). Theme keys only. -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:look="clr-namespace:Aedilis.Pages.Look">
+                    xmlns:deco="clr-namespace:Roda.Common">
     <FontFamily x:Key="TextFont">pack://application:,,,/Aedilis.Pages;component/Fonts/#Jost, Segoe UI</FontFamily>
     <FontFamily x:Key="HeadingFont">pack://application:,,,/Aedilis.Pages;component/Fonts/#Jost SemiBold, Segoe UI Semibold</FontFamily>
 
@@ -62,7 +62,7 @@
         </Style.Resources>
     </Style>
 
-    <Style x:Key="Pane" TargetType="look:CutBorder">
+    <Style x:Key="Pane" TargetType="deco:DecoBorder">
         <Setter Property="Background" Value="{DynamicResource SettingsContentBackground}" />
         <Setter Property="BorderBrush" Value="{DynamicResource PaneLine}" />
         <Setter Property="BorderThickness" Value="1" />

@@ -33,7 +33,7 @@ internal static class Program
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        var window = new MainWindow(Palette.RodaIsDark(), options.Page);
+        var window = new MainWindow(Palette.IsDark(), options.Page);
         single.Listen(name => app.Dispatcher.Invoke(() => window.Bring(StartOptions.PageNamed(name))));
         return app.Run(window);
     }

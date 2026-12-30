@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:pages="clr-namespace:Aedilis.Pages"
              xmlns:look="clr-namespace:Aedilis.Pages.Look"
+             xmlns:deco="clr-namespace:Roda.Common"
              FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
              Background="{DynamicResource SettingsWindowBackground}"
              AutomationProperties.Name="{pages:Say Events}">
@@ -74,7 +75,7 @@
                 <RowDefinition Height="*" MinHeight="110" />
             </Grid.RowDefinitions>
 
-            <look:CutBorder Style="{DynamicResource Pane}">
+            <deco:DecoBorder Style="{DynamicResource Pane}">
                 <DockPanel>
                     <TextBlock x:Name="CopyNote" DockPanel.Dock="Top" Style="{DynamicResource Muted}" TextWrapping="Wrap" Margin="10,8,10,0" Visibility="Collapsed" />
                     <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
@@ -130,12 +131,12 @@
                         </StackPanel>
                     </Grid>
                 </DockPanel>
-            </look:CutBorder>
+            </deco:DecoBorder>
 
             <GridSplitter Grid.Row="1" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="Transparent" ShowsPreview="False"
                           ResizeBehavior="PreviousAndNext" />
 
-            <look:CutBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
+            <deco:DecoBorder Grid.Row="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
                 <Grid>
                     <TextBlock x:Name="PickHint" Text="{pages:Say PickEvent}" Style="{DynamicResource Muted}" Margin="14" TextWrapping="Wrap" />
                     <DockPanel x:Name="Details" Margin="14,8,14,10" Visibility="Collapsed">
@@ -158,7 +159,7 @@
                         </Grid>
                     </DockPanel>
                 </Grid>
-            </look:CutBorder>
+            </deco:DecoBorder>
         </Grid>
 
         <DockPanel Grid.Row="4" Margin="2,10,0,0">

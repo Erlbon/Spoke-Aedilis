@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows;
+using Microsoft.Win32;
 
 namespace Aedilis.Pages.Look;
 
@@ -21,10 +22,16 @@ public static class Palette
     /// started alone, the Spoke looks where a Roda without a Home folder keeps it.</summary>
     public static string SettingsFile { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roda", "settings.json");
 
-    /// <summary>True when Roda's chosen theme is a dark one. Roda keeps its theme's name as "Theme" in its settings.json; no Roda,
-    /// no file or no name means Roda's own default, Dark. This Spoke has two looks: Metal Light for Roda's light themes, Dark for
+    /// <summary>True when Roda's chosen theme is a dark one. Roda keeps its theme's name as "Theme" in its settings.json; no name
+    /// means Roda's own default, Dark. Without Roda's file, Windows' own choice for programs counts. This Spoke has two looks: Metal Light for Roda's light themes, Dark for
     /// every other (Metal Dark, Glass, Wood Dark and the rest).</summary>
-    public static bool RodaIsDark() => SettingsText() is not { } json || IsDark(ThemeFromJson(json));
+    public static bool IsDark() => SettingsText() is { } json ? IsDark(ThemeFromJson(json)) : WindowsIsDark();
+
+    internal static bool WindowsIsDark()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        return key?.GetValue("AppsUseLightTheme") is 0;
+    }
 
     /// <summary>"nb" when Roda's language is Norwegian (Roda's "Language" is nb_NO) and "en" for any other language of Roda, which
     /// starts in English; null when there is no settings file to follow, and the Spoke follows Windows' own language.</summary>

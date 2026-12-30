@@ -50,11 +50,11 @@ public class TextsAndLookTests
         try
         {
             Palette.SettingsFile = file;
-            Assert.True(Palette.RodaIsDark());     // no file: Roda's default look
+            Assert.Equal(Palette.WindowsIsDark(), Palette.IsDark());   // no file: Windows' own look
             Assert.Null(Palette.RodaLanguage());   // no file: Windows' own language
 
             File.WriteAllText(file, "{ \"Language\": \"nb_NO\", \"Theme\": \"Metal Light\" }");
-            Assert.False(Palette.RodaIsDark());
+            Assert.False(Palette.IsDark());
             Assert.Equal("nb", Palette.RodaLanguage());
 
             File.WriteAllText(file, "{ \"Language\": \"de_DE\" }");
@@ -64,7 +64,7 @@ public class TextsAndLookTests
 
             File.WriteAllText(file, "{ \"Theme\": \"Metal Light\" }");
             using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);   // Roda is writing it
-            Assert.True(Palette.RodaIsDark());
+            Assert.Equal(Palette.WindowsIsDark(), Palette.IsDark());
             Assert.Null(Palette.RodaLanguage());
         }
         finally

@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:pages="clr-namespace:Aedilis.Pages"
              xmlns:look="clr-namespace:Aedilis.Pages.Look"
+             xmlns:deco="clr-namespace:Roda.Common"
              FontFamily="{DynamicResource TextFont}" FontSize="13" Foreground="{DynamicResource RodaBarText}"
              Background="{DynamicResource SettingsWindowBackground}"
              AutomationProperties.Name="{pages:Say Services}">
@@ -47,7 +48,7 @@
                 <ColumnDefinition Width="2*" MinWidth="240" />
             </Grid.ColumnDefinitions>
 
-            <look:CutBorder Style="{DynamicResource Pane}">
+            <deco:DecoBorder Style="{DynamicResource Pane}">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="0,8,0,0">
                         <Grid Margin="9,0,26,4">
@@ -84,11 +85,11 @@
                                    VerticalAlignment="Top" />
                     </Grid>
                 </DockPanel>
-            </look:CutBorder>
+            </deco:DecoBorder>
 
             <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" Background="Transparent" ShowsPreview="False" ResizeBehavior="PreviousAndNext" />
 
-            <look:CutBorder Grid.Column="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
+            <deco:DecoBorder Grid.Column="2" Style="{DynamicResource Pane}" AutomationProperties.Name="{pages:Say DetailsTab}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
@@ -152,7 +153,7 @@
                         </WrapPanel>
                     </StackPanel>
                 </Grid>
-            </look:CutBorder>
+            </deco:DecoBorder>
         </Grid>
 
         <look:WaitLine x:Name="Status" Grid.Row="3" Margin="2,10,0,0" />
