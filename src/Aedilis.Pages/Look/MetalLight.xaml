@@ -16,6 +16,8 @@
     <SolidColorBrush x:Key="RodaAccent" Color="#FF3C5F86" />
     <SolidColorBrush x:Key="RodaBarBatteryLow" Color="#FFB3382C" />
     <SolidColorBrush x:Key="RodaBarPanel" Color="#FFE9EBEE" />
+    <SolidColorBrush x:Key="RodaListHover" Color="#FFDDE0E5" />
+    <SolidColorBrush x:Key="RodaListChosen" Color="#FFC9D3DF" />
     <LinearGradientBrush x:Key="RodaBarRise" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#FFF2F3F5" Offset="0" />
         <GradientStop Color="#FFD3D6DB" Offset="1" />
