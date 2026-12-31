@@ -11,7 +11,7 @@ public static class Palette
     /// <summary>Puts the look into a control's resources. Called before the control's markup is loaded, so the markup finds the keys.</summary>
     public static void Apply(ResourceDictionary into, bool dark)
     {
-        foreach (var file in new[] { dark ? "Dark" : "MetalLight", "../Roda-Look/Buttons", "Inputs", "Page" })
+        foreach (var file in new[] { dark ? "Dark" : "MetalLight", "../Roda-Look/Buttons", "../Roda-Look/Inputs", "Page" })
             into.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri($"/Aedilis.Pages;component/Look/{file}.xaml", UriKind.Relative) });
     }
 
