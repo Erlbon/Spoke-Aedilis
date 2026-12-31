@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Aedilis.Tests" />
+    <InternalsVisibleTo Include="aedilis" />
   </ItemGroup>
 
   <Import Project="..\..\Roda-Look\Roda-Look.props" />

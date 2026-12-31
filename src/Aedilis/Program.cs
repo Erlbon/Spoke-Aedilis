@@ -3,6 +3,7 @@ using System.Windows;
 using Aedilis.Engine;
 using Aedilis.Pages;
 using Aedilis.Pages.Look;
+using Roda.Common;
 
 namespace Aedilis;
 
@@ -33,7 +34,9 @@ internal static class Program
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+        RodaErrors.Catch(app, "Aedilis", Texts.Language == "nb");
         var window = new MainWindow(Palette.IsDark, options.Page);
+        WindowPlace.Remember(window, "Aedilis");
         single.Listen(name => app.Dispatcher.Invoke(() => window.Bring(StartOptions.PageNamed(name))));
         return app.Run(window);
     }
