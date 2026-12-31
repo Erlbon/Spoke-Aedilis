@@ -15,7 +15,7 @@
     <SolidColorBrush x:Key="RodaBarAmber" Color="#FFE8A33D" />
     <SolidColorBrush x:Key="RodaAccent" Color="#FFE8A33D" />
     <SolidColorBrush x:Key="RodaBarBatteryLow" Color="#FFE5645A" />
-    <SolidColorBrush x:Key="RodaBarBack" Color="#FF12171F" />
+    <SolidColorBrush x:Key="RodaBarPanel" Color="#FF12171F" />
     <SolidColorBrush x:Key="RodaBarRise" Color="#FF1E2535" />
     <SolidColorBrush x:Key="RodaBarActive" Color="#FF2A3448" />
     <LinearGradientBrush x:Key="MenuHeaderButtonRaised" StartPoint="0,0" EndPoint="0,1">
