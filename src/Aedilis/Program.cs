@@ -37,6 +37,8 @@ internal static class Program
         RodaErrors.Catch(app, "Aedilis", Texts.Language == "nb");
         var window = new MainWindow(Palette.IsDark, options.Page);
         WindowPlace.Remember(window, "Aedilis");
+        RodaAbout.AddTo(window, "Aedilis", "ae·di·lis", Texts.Say(Phrase.AboutOrigin), Texts.Say(Phrase.AboutMeaning), Texts.Say(Phrase.AboutWhat), null, Texts.Language == "nb",
+            (Texts.Say(Phrase.AboutBuiltWith), null), (".NET 10", "https://dotnet.microsoft.com/"), (Texts.Say(Phrase.AboutAnd), null), ("WPF", "https://github.com/dotnet/wpf"), (".", null));
         single.Listen(name => app.Dispatcher.Invoke(() => window.Bring(StartOptions.PageNamed(name))));
         return app.Run(window);
     }

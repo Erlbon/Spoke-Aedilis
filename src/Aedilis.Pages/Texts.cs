@@ -67,7 +67,7 @@ public enum Phrase
     RegNameExists, RegBadData, RegNotChanged, RegValueSavedDone, RegKeyMadeDone, RegRenamedDone, RegDeletedDone, RegImportedDone, RegBackupIn,
     RegRefusedGone, RegRefusedExists, RegNotRegFile, RegFileTooBig, RegCouldNotRead, RegFormKey, RegBadName, RegClosed, RegMixed, RegLink, RegClassesRoot, RegCopyNotHere, RegKeyRenamedDone,
     // the window that holds the pages
-    AppTitle, ToolsHeading, ToolsStrip, Tasks, Devices, Registry,
+    AppTitle, AboutOrigin, AboutMeaning, AboutWhat, AboutBuiltWith, AboutAnd, ToolsHeading, ToolsStrip, Tasks, Devices, Registry,
 }
 
 public static class Texts
@@ -583,6 +583,12 @@ public static class Texts
                                "{0} har et navn med et kontrolltegn i, som denne siden ikke kan gi videre. Bruk Windows' Registerredigering til dette."),
 
         [Phrase.AppTitle] = ("Administration tools", "Administrasjonsverktøy"),
+        [Phrase.AboutOrigin] = ("noun, Latin, from aedes, “building”", "substantiv, latin, av aedes, «bygning»"),
+        [Phrase.AboutMeaning] = ("the official who took care of the buildings and streets of Rome.", "embetsmannen som tok seg av bygningene og gatene i Roma."),
+        [Phrase.AboutWhat] = ("a program that puts the administration tools of Windows in one window: services, event logs, scheduled tasks, devices and the registry. A wrong change can stop programs, or stop Windows from starting. Windows asks for permission before almost every change, and Aedilis cannot undo a change for you. It never goes online.",
+                              "et program som samler administrasjonsverktøyene i Windows i ett vindu: tjenester, hendelseslogger, planlagte oppgaver, enheter og registeret. En feil endring kan stoppe programmer, eller hindre Windows i å starte. Windows spør om lov før nesten hver endring, og Aedilis kan ikke angre en endring for deg. Programmet går aldri på nettet."),
+        [Phrase.AboutBuiltWith] = ("Built with ", "Bygd med "),
+        [Phrase.AboutAnd] = (" and ", " og "),
         [Phrase.ToolsHeading] = ("Tools", "Verktøy"),
         [Phrase.ToolsStrip] = ("The tools", "Verktøyene"),
         [Phrase.Tasks] = ("Tasks", "Oppgaver"),
