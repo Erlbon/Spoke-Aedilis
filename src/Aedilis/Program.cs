@@ -24,7 +24,7 @@ internal static class Program
         }
 
         if (options.SettingsFile != null) Palette.SettingsFile = options.SettingsFile;
-        Texts.Language = Palette.RodaLanguage() ?? Texts.Language;
+        Texts.Language = Palette.RodaLanguage ?? Texts.Language;
         if (single.IsFirst)
         {
             EventsPage.DeleteLeftoverCopies(EventsPage.DefaultCopyFolder);
@@ -33,7 +33,7 @@ internal static class Program
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        var window = new MainWindow(Palette.IsDark(), options.Page);
+        var window = new MainWindow(Palette.IsDark, options.Page);
         single.Listen(name => app.Dispatcher.Invoke(() => window.Bring(StartOptions.PageNamed(name))));
         return app.Run(window);
     }
