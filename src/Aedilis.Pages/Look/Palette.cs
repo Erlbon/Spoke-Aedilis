@@ -10,8 +10,9 @@ public static class Palette
     public static void Apply(ResourceDictionary into, bool dark)
     {
         into.MergedDictionaries.Add(RodaSettings.Colours(dark));
-        foreach (var file in new[] { "Roda-Look/Buttons", "Roda-Look/Inputs", "Roda-Look/ScrollBar", "Look/Page" })
+        foreach (var file in new[] { "Roda-Look/Window", "Roda-Look/Inputs", "Roda-Look/ScrollBar", "Look/Page" })
             into.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri($"/Aedilis.Pages;component/{file}.xaml", UriKind.Relative) });
+        if (Texts.Language == "nb") WindowFrame.InNorwegian(into);
     }
 
     /// <summary>Roda's settings file, when Roda says where it is as it starts this Spoke.</summary>

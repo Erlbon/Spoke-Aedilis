@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Media;
 using Aedilis.Pages;
 
 namespace Aedilis;
@@ -17,7 +16,9 @@ internal sealed class MainWindow : Window
         MinWidth = 900;
         MinHeight = 560;
         Content = _shell = new ShellView(dark);
-        Background = (Brush)_shell.FindResource("SettingsWindowBackground");
+        Resources = _shell.Resources;
+        SetResourceReference(StyleProperty, "RodaWindow");
+        SetResourceReference(BackgroundProperty, "SettingsWindowBackground");
         Loaded += async (_, _) => await _shell.ShowPageAsync(page);
         Closed += (_, _) => _shell.Dispose();
     }
