@@ -72,7 +72,7 @@ A change in `HKEY_CURRENT_USER` needs no rights. The same script then runs as th
 
 | Place | What it holds |
 |---|---|
-| `%APPDATA%\Spoke-Aedilis\settings.json` | The two folders for copies, and the favourite registry keys |
+| `<Roda folder>\Home\<user>\Aedilis\settings.json`, or without Roda `%APPDATA%\Spoke-Aedilis\settings.json` | The two folders for copies, and the favourite registry keys |
 | `%TEMP%\Spoke-Aedilis` | The copy of a protected log, or of all tasks, while the page needs it |
 | `%SystemRoot%\Spoke-Aedilis` | The same, for a program that was started with administrator rights. Only administrators can open it |
 | `%SystemRoot%\Spoke-Aedilis-<id>` | The same copy, for the moment before Aedilis moves it to one of the folders above |

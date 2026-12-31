@@ -35,6 +35,7 @@ internal static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         RodaErrors.Catch(app, "Aedilis", Texts.Language == "nb");
+        SpokeSettings.Default = new(System.IO.Path.Combine(RodaSettings.ProgramFolder("Aedilis", SpokeSettings.WindowsFolder), SpokeSettings.FileName));
         var window = new MainWindow(Palette.IsDark, options.Page);
         WindowPlace.Remember(window, "Aedilis");
         RodaAbout.AddTo(window, "Aedilis", "ae·di·lis", Texts.Say(Phrase.AboutOrigin), Texts.Say(Phrase.AboutMeaning), Texts.Say(Phrase.AboutWhat), null, Texts.Language == "nb",

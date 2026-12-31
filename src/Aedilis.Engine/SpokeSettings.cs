@@ -3,11 +3,13 @@ using System.Text.Json;
 
 namespace Aedilis.Engine;
 
-/// <summary>What this Spoke keeps between two runs, in a small file in the user's own profile. A file that is missing or cannot be
+/// <summary>What this Spoke keeps between two runs, in a small file. A file that is missing or cannot be
 /// read is the same as an empty one. It is read each time: a second window (one with administrator rights) can have changed it.</summary>
 public sealed class SpokeSettings
 {
     private sealed record Data(string? TaskBackupFolder = null, string? RegistryBackupFolder = null, List<string>? RegistryFavourites = null);
+
+    public const string FileName = "settings.json";
 
     private readonly string _file;
     private Data _last = new();
@@ -31,8 +33,10 @@ public sealed class SpokeSettings
         }
     }
 
-    public static SpokeSettings Default { get; } =
-        new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Spoke-Aedilis", "settings.json"));
+    public static string WindowsFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Spoke-Aedilis");
+
+    /// <summary>The program puts the one in Roda's folder here before it opens its window.</summary>
+    public static SpokeSettings Default { get; set; } = new(Path.Combine(WindowsFolder, FileName));
 
     /// <summary>The folder where the Tasks page saves a task's XML before it deletes the task.</summary>
     public string? TaskBackupFolder

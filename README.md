@@ -83,8 +83,9 @@ them.
 
 ## Privacy
 
-Aedilis does not use the internet and has no account. It keeps a small settings file in `%APPDATA%\Spoke-Aedilis`, with the folders
-that you chose and your favourite registry keys.
+Aedilis does not use the internet and has no account. It keeps a small settings file with the folders that you
+chose and your favourite registry keys. It is in `Home\<your user name>\Aedilis` in the Roda folder (usually `C:\Roda`).
+Without Roda on the PC, it is in `%APPDATA%\Spoke-Aedilis`.
 
 ## Help and contact
 
